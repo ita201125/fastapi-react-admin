@@ -190,7 +190,7 @@ A 2xx answer within 15 seconds counts as success. A 3xx answer is a failure, and
 
 ### Delivery schedule
 
-Due deliveries go out in rounds: one every 15 seconds, plus one right after any commit that records a new event. **Only one round runs at a time, and each round stops after 60 seconds.** Whatever is left waits for the next round. Endpoints with no recent failures go first, and recently failing ones go last, so a dead receiver mostly slows itself down instead of making other applications wait.
+Due deliveries go out in rounds: one every 15 seconds, plus one right after any commit that records a new event. **Only one round runs at a time, and after 60 seconds a round stops starting new deliveries** (the one already in flight finishes). Whatever is left waits for the next round. Endpoints with no recent failures go first, and recently failing ones go last, so a dead receiver mostly slows itself down instead of making other applications wait.
 
 <details>
 <summary>Implementation details: time budget, endpoint fairness, single-flight lock</summary>
