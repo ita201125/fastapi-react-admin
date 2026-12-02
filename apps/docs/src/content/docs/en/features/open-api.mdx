@@ -188,6 +188,22 @@ The payload carries IDs and status only, with no form content, phone numbers or 
 
 A 2xx answer within 15 seconds counts as success. A 3xx answer is a failure, and redirects are never followed. `410 Gone` disables the endpoint immediately. Anything else is retried after 15 s, 5 min, 1 h and 6 h, for 5 attempts in total. Delivery is at-least-once, with no ordering guarantee. Deduplicate on `webhook-id`. An endpoint is auto-disabled after 20 consecutive failures *and* more than 24 hours of failing, and the application's creator gets a [notification](/en/features/notifications/).
 
+### Delivery schedule
+
+Due deliveries go out in rounds: one every 15 seconds, plus one right after any commit that records a new event. **Only one round runs at a time, and after 60 seconds a round stops starting new deliveries** (the one already in flight finishes). Whatever is left waits for the next round. Endpoints with no recent failures go first, and recently failing ones go last, so a dead receiver mostly slows itself down instead of making other applications wait.
+
+<details>
+<summary>Implementation details: time budget, endpoint fairness, single-flight lock</summary>
+
+- **Time budget:** a delivery only starts if a full timeout (`OPEN_WEBHOOK_TIMEOUT_SECONDS`, 15 seconds by default) still fits in what is left of the round. The timeout is never shortened to fit, because that would record a merely slow endpoint as failed and push it toward auto-disable. The first delivery of a round always starts.
+- **Endpoint fairness:** deliveries for endpoints with zero consecutive failures are fetched first, then the rest. Within a batch, endpoints take turns, and an endpoint that fails twice in a round is skipped until the next round.
+- **Single-flight lock:** a round has to take a Redis lock first. If the lock is taken, another round is already running. The caller then records a rerun request and tries the lock; the running round, after releasing the lock, sees the request and runs once more (up to 3 extra rounds). A commit that bumps into the lock therefore doesn't wait 15 seconds for the next scheduled round. The lock expires on its own if a worker dies, and if Redis is unavailable delivery continues without the lock.
+- Each delivery is claimed in the database before sending (the UPDATE row count decides), so even two overlapping rounds **never send the same delivery twice**. The lock only saves time that would be spent retrying the same dead endpoint.
+
+Code: `deliver_pending` and `deliver_pending_single_flight` in [`webhook_delivery.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/open/service/webhook_delivery.py).
+
+</details>
+
 To guard against SSRF, receiving URLs must be https. The hostname is resolved again before every attempt, and any non-public address is refused. DNS rebinding between that check and the actual connection is a known remaining risk; it is handled at the deployment level, not in code. The signing code reproduces the example signature from the Standard Webhooks README exactly (`v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=`). It has only been tested against mock and local receivers, never against a real public endpoint.
 
 ## SDKs
@@ -247,10 +263,12 @@ Fix: see quick start step 1. The SK is stored encrypted (the server must recover
 
 | File | `def test_` | Covers |
 |---|---|---|
-| `test_open_api.py` | 21 | every route under `/api/open` has the auth dependency, each failure code, replay, rate limit, call log, incremental sync |
-| `test_open_signature.py` | 8 | server and SDKs against the test vectors, README shows the same vectors |
-| `test_open_apps.py` | 14 | plaintext SK only in the create response and redacted from the operation log, refusal without `OPEN_SECRET_KEY`, reset / disable take effect immediately |
-| `test_webhooks.py` | 35 | signing, retries, auto-disable, SSRF, events emitted by real writes |
+| `test_open_api.py` | 23 | every route under `/api/open` has the auth dependency, each failure code, replay, rate limit, call log, incremental sync |
+| `test_open_signature.py` | 9 | server and SDKs against the test vectors, README shows the same vectors |
+| `test_open_apps.py` | 15 | plaintext SK only in the create response and redacted from the operation log, refusal without `OPEN_SECRET_KEY`, reset / disable take effect immediately |
+| `test_webhooks.py` | 52 | signing, retries, auto-disable, SSRF, events emitted by real writes |
+| `test_sync_and_webhook_budget.py` | 7 | floor for the incremental-sync watermark; delivery time budget, endpoint round-robin, healthy endpoints first, skipping dead endpoints |
+| `test_webhook_single_flight.py` | 8 | one round at a time, blocked callers get a rerun, reruns are capped, the lock is released and delivery continues on errors and Redis outages |
 
 The Python and Node signing code is checked against the vectors in pytest. The Node and Java webhook verification runs too when `node` or a JDK is installed. Java's `signHeaders` is not in the automated suite; it was last compiled and run by hand against the three vectors on 2026-11-01, and all three signatures matched. The Playwright spec `webhook.spec.ts` starts a local receiver that recomputes each signature per the spec.
 
