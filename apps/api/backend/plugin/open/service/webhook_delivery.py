@@ -517,6 +517,62 @@ async def deliver_pending(time_budget_seconds: float = DELIVER_PENDING_TIME_BUDG
     return run.stats
 
 
+# ── 单飞：同一时刻只跑一轮 ─────────────────────────────────────────────────────
+
+SINGLE_FLIGHT_KEY = 'fba:open:webhook_deliver:running'
+RERUN_KEY = 'fba:open:webhook_deliver:rerun'
+MAX_RERUNS = 3
+
+
+def _single_flight_ttl() -> int:
+    """锁的过期时间：一轮最长 = 预算 + 最后开始的那一次完整请求，再留一分钟余量。worker 死了锁也会自己过期"""
+    return int(DELIVER_PENDING_TIME_BUDGET_SECONDS + _request_limit() + 60)
+
+
+async def deliver_pending_single_flight() -> dict[str, int] | None:
+    """`deliver_pending` 的单飞版本，worker 入口用它。返回 None = 别的 worker 正在跑这一轮
+
+    一轮最长 60 秒，而 beat 每 15 秒派一次、事务提交后还会踢一次：不加锁就是好几轮同时跑，各自的
+    `failed_by_webhook` 不共享，同一个死端点在同一段时间里被重复试。`claim` 保证同一行不会发两遍，锁管的是这个。
+
+    🔴 抢不到锁的那一次**不能直接丢**：它多半是提交后的那一脚，新写的行可能正好落在正在跑的那一轮翻过去的页后面，
+    丢了就要等下一次 beat（最多 15 秒）。所以先登记「要补跑」再抢锁，持锁的一方跑完、放锁之后看到登记就再来一轮。
+    顺序不能反：先抢锁失败、再登记的话，登记可能落在对方「放锁 → 查登记」之后，这次踢就丢了。
+    """
+    from redis.exceptions import LockError, RedisError
+
+    from backend.database.redis import redis_client
+
+    ttl = _single_flight_ttl()
+    total: dict[str, int] = {}
+    for round_no in range(1 + MAX_RERUNS):
+        lock = redis_client.lock(SINGLE_FLIGHT_KEY, timeout=ttl)
+        try:
+            await redis_client.set(RERUN_KEY, '1', ex=ttl)
+            acquired = await lock.acquire(blocking=False)
+        except RedisError as e:
+            # Redis 不可用时照旧投递：重叠只是多试几次死端点，停发才是事故
+            log.warning(f'Webhook 投递：单飞锁不可用，本轮不加锁：{e!r}')
+            return await deliver_pending()
+        if not acquired:
+            # 补跑那一轮被别人抢先了也一样：登记已经留下，对方跑完会兑现
+            return None if round_no == 0 else total
+        try:
+            await redis_client.delete(RERUN_KEY)  # 自己这一次的登记由这一轮兑现
+            stats = await deliver_pending()
+        finally:
+            try:
+                await lock.release()
+            except LockError:
+                log.warning('Webhook 投递：单飞锁在本轮结束前已过期')
+        for key, value in stats.items():
+            total[key] = total.get(key, 0) + value
+        # 跑的期间有人登记过 → 再来一轮（有上限：一直有提交进来时，剩下的交给 beat）
+        if not await redis_client.delete(RERUN_KEY):
+            break
+    return total
+
+
 def attempt_headers_json(value: Any) -> Any:
     """`sa.JSON` 列在不同方言上读回来可能是 str（SQL Server 的 NVARCHAR）"""
     if isinstance(value, str):
