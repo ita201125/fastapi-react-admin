@@ -36,7 +36,7 @@ overrides:
   shell-quote@>=1 <1.11.0: ^1.11.0                 # 移动端 react-native → react-devtools-core（开发期工具）
   undici@>=7 <7.30.1: ^7.30.1                      # 以下两条经 shadcn CLI → @dotenvx/dotenvx
   systeminformation@>=5 <5.33.16: ^5.33.16
-  node-forge@>=1 <1.4.3: ^1.4.3                    # 以下都是 expo CLI 的依赖，不进 App 包（1.4.3：#374 后那批 Dependabot）
+  # 以下都是 expo CLI 的依赖，不进 App 包（#374 后那批 Dependabot；node-forge 那条已并入下面 1.4.4）
   compression@>=1 <1.8.2: ^1.8.2
   source-map-js@>=1 <1.2.2: ^1.2.2
   '@xmldom/xmldom@>=0.8 <0.8.15': ^0.8.15
@@ -46,3 +46,13 @@ overrides:
   ip-address@>=10 <10.7.4: ^10.7.4                 # shadcn CLI → socks（开发期）
   brace-expansion@>=1 <1.1.21: ^1.1.21             # 以下两条经 minimatch 旧版：electron 打包（asar）· openapi-typescript（开发期 / 打包期）
   brace-expansion@>=2 <2.1.7: ^2.1.7
+  # 2026-12-02 那批 Dependabot：同一大版本里能修的。全是开发 / 打包期工具，不进运行时
+  cross-spawn@>=7 <7.1.0: ^7.1.0                   # Windows 调批处理时命令注入（GHSA-ghv9-86vm-4v8m）：eslint · Expo CLI · electron-builder · shadcn CLI
+  ws@>=8 <8.23.0: ^8.23.0                          # 以下两条经 Metro / Expo 开发服务器、RN devtools
+  ws@>=7 <7.5.14: ^7.5.14
+  minimatch@>=11 <11.0.8: ^11.0.8                  # minimatch 9 / 10 / 3 的修复只在 11，被 eslint / electron 打包工具锁住，那条告警按可容忍风险关
+  terser@>=5 <5.51.3: ^5.51.3                      # Vite / Metro 构建期压缩
+  node-forge@>=1 <1.4.4: ^1.4.4                    # Expo CLI
+  tar@>=7 <7.5.24: ^7.5.24                         # electron-builder 锁 tar ^7；其余 17 条修复在 tar 8，按可容忍风险关
+  glob@>=14 <14.0.6: ^14.0.6
+  glob@>=13 <13.0.7: ^13.0.7                       # @expo/fingerprint
