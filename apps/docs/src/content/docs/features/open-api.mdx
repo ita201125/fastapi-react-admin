@@ -196,6 +196,22 @@ nonce 存活时间是窗口的两倍，所以窗口内的重放一定撞上 nonc
 
 投递规则：15 秒内回 2xx 算成功；3xx 算失败，**不跟随重定向**；回 `410 Gone` 端点立即停用；其他情况在 15 秒、5 分钟、1 小时、6 小时后重试，共 5 次。投递是**至少一次**、不保证顺序，请按 `webhook-id` 去重。连续失败 20 次**且**持续超过 24 小时，端点会被自动停用，并给应用创建人发一条[通知](/features/notifications/)。
 
+### 投递节奏
+
+到点的投递由后台任务一轮一轮地发：每 15 秒一轮，写了新事件的操作提交后也会立刻补一轮。**同一时刻只跑一轮，每轮最多 60 秒**，没发完的留给下一轮；没出过错的端点先发，最近失败过的排在后面。所以一个挂掉的接收地址最多拖慢它自己，不会让别的应用的推送排队。
+
+<details>
+<summary>实现细节：时间预算、端点公平、单飞锁</summary>
+
+- **时间预算**：剩下的时间不够一次完整超时（`OPEN_WEBHOOK_TIMEOUT_SECONDS`，默认 15 秒）就不开始下一条，而不是把超时截短 —— 截短会把只是慢一点的正常端点记成失败、推向自动停用。每轮的第一条总会发。
+- **端点公平**：先取端点连续失败次数为 0 的投递，再取其余；同一批里按端点轮流发，同一个端点在本轮失败 2 次就跳过到下一轮。
+- **单飞锁**：每轮投递要先拿到 Redis 里的一把锁，拿不到说明另一轮正在跑。拿不到锁的那次先登记「要补跑」再去抢锁，正在跑的那一轮放锁后看到登记就再跑一轮（最多补 3 轮），所以「提交后立刻投递」不会因为撞上锁而多等 15 秒。锁带过期时间，worker 中途退出也会自动释放；Redis 不可用时不加锁照常投递。
+- 同一条投递发之前要先在数据库里抢占（看 UPDATE 的行数），所以即使有两轮同时跑，**同一条也不会发两遍**。锁省掉的是重复试同一个死端点的时间。
+
+代码：[`webhook_delivery.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/open/service/webhook_delivery.py) 的 `deliver_pending` 和 `deliver_pending_single_flight`。
+
+</details>
+
 防 SSRF：接收地址只收 https，主机名**每次尝试前**都重新解析，解析到任何非公网地址就拒绝。检查和建连之间的 DNS 重绑定是已知的残余风险，缓解放在部署层，代码里没有。
 
 出站签名和 Standard Webhooks 规范 README 里的示例签名逐字一致（`v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=`）。不过只对 mock 和本机起的接收端测过，**没有对真实公网接收端验证过**。
@@ -257,10 +273,12 @@ nonce 存活时间是窗口的两倍，所以窗口内的重放一定撞上 nonc
 
 | 文件 | `def test_` 数 | 覆盖 |
 |---|---|---|
-| `test_open_api.py` | 21 | `/api/open` 下每个路由都挂了鉴权、每种失败码、重放、限流、调用日志、增量同步 |
-| `test_open_signature.py` | 8 | 服务端和 SDK 对测试向量、README 里贴的就是同一组向量 |
-| `test_open_apps.py` | 14 | SK 明文只出现在新建那次响应里并在操作日志中打码、没配 `OPEN_SECRET_KEY` 时拒绝保存、重置 / 停用即刻生效 |
-| `test_webhooks.py` | 35 | 签名、重试、自动停用、SSRF、真实写操作是否发出事件 |
+| `test_open_api.py` | 23 | `/api/open` 下每个路由都挂了鉴权、每种失败码、重放、限流、调用日志、增量同步 |
+| `test_open_signature.py` | 9 | 服务端和 SDK 对测试向量、README 里贴的就是同一组向量 |
+| `test_open_apps.py` | 15 | SK 明文只出现在新建那次响应里并在操作日志中打码、没配 `OPEN_SECRET_KEY` 时拒绝保存、重置 / 停用即刻生效 |
+| `test_webhooks.py` | 52 | 签名、重试、自动停用、SSRF、真实写操作是否发出事件 |
+| `test_sync_and_webhook_budget.py` | 7 | 增量同步的时间下限；投递的时间预算、端点轮流、正常端点优先、死端点跳过 |
+| `test_webhook_single_flight.py` | 8 | 同一时刻只跑一轮、被挡下的那次会补跑、补跑有上限、出错和 Redis 断开时也放锁照常投递 |
 
 Python 和 Node 的签名在 pytest 里对测试向量。机器上有 `node` / JDK 时，Node 和 Java 的 Webhook 验签也会跑。Java 的 `signHeaders` 不在自动化测试里：最近一次是 2026-11-01 手动编译、跑了三组向量，签名全部对上。Playwright 用例 `webhook.spec.ts` 在本机起一个接收端，按规范自己重算每一条签名。
 
