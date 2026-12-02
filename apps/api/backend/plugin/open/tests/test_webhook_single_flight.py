@@ -15,7 +15,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 from starlette.testclient import TestClient
 
 from backend.database.redis import redis_client
-from backend.plugin.open.service import webhook_delivery
+from backend.plugin.open.service import event_service, webhook_delivery
 from backend.plugin.open.service.webhook_delivery import (
     MAX_RERUNS,
     RERUN_KEY,
@@ -117,8 +117,14 @@ def test_reruns_are_capped(client: TestClient, clean_keys: None, monkeypatch: py
 
     fake = FakeRun(during=_kick_during_run)
     monkeypatch.setattr(webhook_delivery, 'deliver_pending', fake)
-    client.portal.call(deliver_pending_single_flight)
+    assert client.portal.call(deliver_pending_single_flight) == {'success': 1 + MAX_RERUNS}
     assert fake.calls == 1 + MAX_RERUNS
+
+    async def _flag() -> Any:
+        return await redis_client.get(RERUN_KEY)
+
+    # 最后一轮期间的那次登记不取走，留给下一个持锁的
+    assert client.portal.call(_flag) is not None
 
 
 def test_redis_down_still_delivers(client: TestClient, clean_keys: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,3 +139,70 @@ def test_redis_down_still_delivers(client: TestClient, clean_keys: None, monkeyp
     monkeypatch.setattr(redis_client, 'set', _down)
     assert client.portal.call(deliver_pending_single_flight) == {'success': 1}
     assert fake.calls == 1
+
+
+def test_a_run_that_blows_up_releases_the_lock_and_hands_registered_kicks_on(
+    client: TestClient, clean_keys: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """这一轮抛了：锁要放、异常照抛，期间登记过的那一脚另派一个任务兑现（它自己已经返回 None 了）"""
+    kicked: list[int] = []
+
+    async def _kick() -> None:
+        await asyncio.sleep(0)
+        kicked.append(1)
+
+    async def _boom() -> dict[str, int]:
+        await redis_client.set(RERUN_KEY, '1', ex=30)  # 跑的期间有人来踢
+        raise RuntimeError('pytest: 投递中途炸了')
+
+    monkeypatch.setattr(event_service, 'kick', _kick)
+    monkeypatch.setattr(webhook_delivery, 'deliver_pending', _boom)
+    with pytest.raises(RuntimeError, match='中途炸了'):
+        client.portal.call(deliver_pending_single_flight)
+    assert kicked == [1]
+
+    async def _lock_left() -> int:
+        return await redis_client.exists(SINGLE_FLIGHT_KEY)
+
+    assert client.portal.call(_lock_left) == 0
+
+
+def test_redis_failing_after_the_lock_is_taken_still_delivers_and_frees_the_lock(
+    client: TestClient, clean_keys: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeRun()
+    monkeypatch.setattr(webhook_delivery, 'deliver_pending', fake)
+    real_delete = redis_client.delete
+    calls: list[int] = []
+
+    async def _flaky_delete(*keys: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:  # 拿到锁之后清自己登记的那一下
+            raise RedisConnectionError('pytest: redis blip')
+        return await real_delete(*keys)
+
+    monkeypatch.setattr(redis_client, 'delete', _flaky_delete)
+    assert client.portal.call(deliver_pending_single_flight) == {'success': 1}
+    assert fake.calls == 1
+    monkeypatch.undo()
+
+    async def _lock_left() -> int:
+        return await redis_client.exists(SINGLE_FLIGHT_KEY)
+
+    assert client.portal.call(_lock_left) == 0  # 不能挡着后面的 beat 直到 TTL 过期
+
+
+def test_a_failing_release_does_not_turn_a_good_round_into_a_failed_task(
+    client: TestClient, clean_keys: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from redis.asyncio.lock import Lock
+
+    fake = FakeRun()
+    monkeypatch.setattr(webhook_delivery, 'deliver_pending', fake)
+
+    async def _broken_release(_self: Any) -> None:
+        await asyncio.sleep(0)
+        raise RedisConnectionError('pytest: redis down on release')
+
+    monkeypatch.setattr(Lock, 'release', _broken_release)
+    assert client.portal.call(deliver_pending_single_flight) == {'success': 1}

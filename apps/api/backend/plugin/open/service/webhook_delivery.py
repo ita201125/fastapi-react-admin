@@ -539,7 +539,7 @@ async def deliver_pending_single_flight() -> dict[str, int] | None:
     丢了就要等下一次 beat（最多 15 秒）。所以先登记「要补跑」再抢锁，持锁的一方跑完、放锁之后看到登记就再来一轮。
     顺序不能反：先抢锁失败、再登记的话，登记可能落在对方「放锁 → 查登记」之后，这次踢就丢了。
     """
-    from redis.exceptions import LockError, RedisError
+    from redis.exceptions import RedisError
 
     from backend.database.redis import redis_client
 
@@ -547,30 +547,74 @@ async def deliver_pending_single_flight() -> dict[str, int] | None:
     total: dict[str, int] = {}
     for round_no in range(1 + MAX_RERUNS):
         lock = redis_client.lock(SINGLE_FLIGHT_KEY, timeout=ttl)
+        acquired = False
         try:
             await redis_client.set(RERUN_KEY, '1', ex=ttl)
             acquired = await lock.acquire(blocking=False)
+            if acquired:
+                await redis_client.delete(RERUN_KEY)  # 自己这一次的登记由这一轮兑现
         except RedisError as e:
-            # Redis 不可用时照旧投递：重叠只是多试几次死端点，停发才是事故
+            # Redis 不可用时照旧投递：重叠只是多试几次死端点，停发才是事故。已经拿到的锁尽量放掉，别让它挡到过期
             log.warning(f'Webhook 投递：单飞锁不可用，本轮不加锁：{e!r}')
-            return await deliver_pending()
+            if acquired:
+                await _release_quietly(lock)
+            _merge_stats(total, await deliver_pending())
+            return total
         if not acquired:
             # 补跑那一轮被别人抢先了也一样：登记已经留下，对方跑完会兑现
             return None if round_no == 0 else total
         try:
-            await redis_client.delete(RERUN_KEY)  # 自己这一次的登记由这一轮兑现
             stats = await deliver_pending()
-        finally:
-            try:
-                await lock.release()
-            except LockError:
-                log.warning('Webhook 投递：单飞锁在本轮结束前已过期')
-        for key, value in stats.items():
-            total[key] = total.get(key, 0) + value
-        # 跑的期间有人登记过 → 再来一轮（有上限：一直有提交进来时，剩下的交给 beat）
-        if not await redis_client.delete(RERUN_KEY):
+        except BaseException:
+            # 🔴 这一轮炸了也要先放锁、再看有没有人登记过：有的话另派一个任务兑现 —— 否则那一脚已经返回 None，
+            # 只能等下一次 beat。CancelledError（任务级超时）同样要放锁，不然挡到 TTL 过期
+            if await _release_and_take_rerun(lock):
+                await _kick_quietly()
+            raise
+        _merge_stats(total, stats)
+        # 跑的期间有人登记过 → 再来一轮。最后一轮不取登记，留给下一个持锁的（一直有提交进来时，剩下的交给 beat）
+        if not await _release_and_take_rerun(lock, take=round_no < MAX_RERUNS):
             break
     return total
+
+
+def _merge_stats(total: dict[str, int], stats: dict[str, int]) -> None:
+    for key, value in stats.items():
+        total[key] = total.get(key, 0) + value
+
+
+async def _release_quietly(lock: Any) -> None:
+    """放锁不能抛：过期了（`LockNotOwnedError`）、Redis 断了，都不该盖掉这一轮的结果或原来的异常"""
+    from redis.exceptions import LockError, RedisError
+
+    try:
+        await lock.release()
+    except LockError:
+        log.warning('Webhook 投递：单飞锁在本轮结束前已过期')
+    except RedisError as e:
+        log.warning(f'Webhook 投递：放单飞锁失败（会在过期后自动释放）：{e!r}')
+
+
+async def _release_and_take_rerun(lock: Any, *, take: bool = True) -> bool:
+    """先放锁、再取走登记（顺序不能反，见 `deliver_pending_single_flight`）。返回这一轮期间有没有人登记过"""
+    from redis.exceptions import RedisError
+
+    from backend.database.redis import redis_client
+
+    await _release_quietly(lock)
+    if not take:
+        return False
+    try:
+        return bool(await redis_client.delete(RERUN_KEY))
+    except RedisError as e:
+        log.warning(f'Webhook 投递：读补跑登记失败（下一次 beat 会补上）：{e!r}')
+        return False
+
+
+async def _kick_quietly() -> None:
+    from backend.plugin.open.service.event_service import kick
+
+    await kick()  # 自己已经接住异常、只记 warning
 
 
 def attempt_headers_json(value: Any) -> Any:
