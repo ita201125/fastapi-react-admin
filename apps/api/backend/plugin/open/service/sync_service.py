@@ -24,7 +24,7 @@
 import base64
 import json
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, cast, func, or_, select
@@ -51,6 +51,23 @@ def decode_cursor(cursor: str) -> tuple[datetime, int]:
         raise OpenApiError(400, 'open.bad_cursor') from e
 
 
+SYNC_LOOKBACK_FLOOR = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _apply_sync_lookback(updated_since: datetime, lookback_seconds: int) -> datetime:
+    floor = SYNC_LOOKBACK_FLOOR if updated_since.tzinfo is not None else SYNC_LOOKBACK_FLOOR.replace(tzinfo=None)
+    seconds = max(0, lookback_seconds)
+    if updated_since <= floor:
+        return floor
+    if seconds == 0:
+        return updated_since
+    try:
+        shifted = updated_since - timedelta(seconds=seconds)
+    except OverflowError:
+        return floor
+    return max(shifted, floor)
+
+
 async def _sync(
     db: AsyncSession,
     model: Any,
@@ -65,7 +82,7 @@ async def _sync(
     stmt = select(model, changed.label('changed'))
     if updated_since is not None:
         # 🔴 往回多看一段（#396）：变更时间是写入时刻，长事务里早写、晚提交的行会落在对方的水位之前
-        stmt = stmt.where(changed >= updated_since - timedelta(seconds=max(0, settings.OPEN_SYNC_LOOKBACK_SECONDS)))
+        stmt = stmt.where(changed >= _apply_sync_lookback(updated_since, settings.OPEN_SYNC_LOOKBACK_SECONDS))
     if cursor:
         t, pk = decode_cursor(cursor)
         stmt = stmt.where(or_(changed > t, and_(changed == t, model.id > pk)))

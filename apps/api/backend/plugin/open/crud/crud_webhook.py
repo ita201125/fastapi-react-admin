@@ -123,12 +123,21 @@ class CRUDOpenWebhookDelivery(DataScopedCRUD[OpenWebhookDelivery]):
         stmt = select(OpenWebhookAttempt).where(OpenWebhookAttempt.delivery_id == pk).order_by(OpenWebhookAttempt.id)
         return (await db.scalars(stmt)).all()
 
-    async def due_ids(self, db: AsyncSession, *, after_id: int, limit: int, now: datetime) -> list[int]:
-        """到点该发的一批（同通知投递）：按 id 往后翻，不每轮从头取"""
+    async def due_targets(
+        self, db: AsyncSession, *, after_id: int, limit: int, now: datetime, failing: bool
+    ) -> list[tuple[int, int]]:
+        """到点的投递 `(id, webhook_id)`，按 id 翻页。`failing` 只取端点连续失败次数 > 0 的（False 取其余）
+
+        分两遍取是为了让正常端点先发：一起按 id 排的话，几个死端点的积压排在前面，每轮都先把预算耗在它们的超时上
+        """
+        unhealthy = func.coalesce(OpenWebhook.consecutive_failures, 0) > 0
         stmt = (
-            select(OpenWebhookDelivery.id)
+            select(OpenWebhookDelivery.id, OpenWebhookDelivery.webhook_id)
+            # 外连接：端点已删的行也要取出来，交给 deliver_one 落成 exhausted
+            .outerjoin(OpenWebhook, OpenWebhook.id == OpenWebhookDelivery.webhook_id)
             .where(
                 OpenWebhookDelivery.id > after_id,
+                unhealthy if failing else ~unhealthy,
                 or_(
                     OpenWebhookDelivery.status == WebhookDeliveryStatus.pending.value,
                     and_(
@@ -140,7 +149,7 @@ class CRUDOpenWebhookDelivery(DataScopedCRUD[OpenWebhookDelivery]):
             .order_by(OpenWebhookDelivery.id)
             .limit(limit)
         )
-        return list((await db.scalars(stmt)).all())
+        return [(int(row[0]), int(row[1])) for row in (await db.execute(stmt)).all()]
 
     async def claim(self, db: AsyncSession, pk: int, *, any_retryable: bool = False) -> bool:
         """抢占一行：判据是这一条 UPDATE 的 rowcount（同通知投递的 `claim`）。
