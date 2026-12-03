@@ -297,7 +297,7 @@ src/lib/debounce.ts     useDebounced —— 延后「值」，不是延后「请
 
 ### 🔴 列表要 `useInfiniteQuery` + `FlatList`，不是「一个大 size + map()」
 
-通知那一屏原来是 `size: 50` 一次拉完 + `ScrollView` + `map()`：超过 50 条的永远看不到更早的（#496，已照本节改掉，判据测试 `tests/paging.test.mjs`）。
+通知那一屏原来是 `size: 50` 一次拉完 + `ScrollView` + `map()`：超过 50 条的永远看不到更早的（#496，已照本节改掉，判据测试 `tests/paging.test.mjs`）。🔴 按页码翻页时新来的一条会把表往后推，相邻两页重叠一条（重复显示、FlatList 重复 key）：摊平用 `lib/paging.ts: uniqueItems` 按 id 去重、留先出现的（#500 评审，单测去掉去重即红）。
 那个形状**照抄到上千条的列表上就废了**（首屏等全量、内存里挂上千个 View、
 滚动掉帧）。移动端的列表既然不能是表格，它就必须是「一条条 + 翻到底继续拉」。
 

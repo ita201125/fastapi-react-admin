@@ -26,15 +26,23 @@ function load(relative, imports = {}) {
   return exports
 }
 
-const { restoreMarks, keepUntouchedMarks, pendingMarks } = load('../src/lib/ai-marks.ts')
+const { restoreMarks, keepUntouchedMarks, pendingMarks, syncMarks, draftSnapshot } = load('../src/lib/ai-marks.ts')
 // vm 里造出来的数组和本 realm 的原型不同，deepStrictEqual 会因此判不等 —— 比之前拷一份
 const plain = (v) => JSON.parse(JSON.stringify(v))
 
 test('恢复草稿：标记原样留下，只去掉草稿里已经没有的字段', () => {
   const initial = { f_reason: '见客户', f_amount: '1280.00' }
-  assert.deepEqual(plain(restoreMarks(['f_reason', 'f_amount', 'f_gone'], initial)), ['f_reason', 'f_amount'])
-  assert.deepEqual(plain(restoreMarks(undefined, initial)), [])
-  assert.deepEqual(plain(restoreMarks(['f_reason'], undefined)), [])
+  const editable = new Set(['f_reason', 'f_amount', 'f_gone'])
+  assert.deepEqual(plain(restoreMarks(['f_reason', 'f_amount', 'f_gone'], initial, editable)), ['f_reason', 'f_amount'])
+  assert.deepEqual(plain(restoreMarks(undefined, initial, editable)), [])
+  assert.deepEqual(plain(restoreMarks(['f_reason'], undefined, editable)), [])
+})
+
+// #500 评审第 2 条：流程改版后变成只读 / 被删掉的字段，草稿里还有值、标记也还在 —— 不能拿它拦提交
+test('恢复草稿：现在不能填的字段（只读 / 已不在表单里）上的标记不留', () => {
+  const initial = { f_reason: '见客户', f_readonly: 'x', f_removed: 'y' }
+  const editable = new Set(['f_reason'])
+  assert.deepEqual(plain(restoreMarks(['f_reason', 'f_readonly', 'f_removed'], initial, editable)), ['f_reason'])
 })
 
 test('人改了 AI 填的字段就算核对过，没动的标记留着', () => {
@@ -50,9 +58,33 @@ test('人改了 AI 填的字段就算核对过，没动的标记留着', () => {
   assert.deepEqual(plain(keepUntouchedMarks(['f_dates'], prev, sameDates)), ['f_dates'])
 })
 
-test('拦提交只看显示着的字段：按条件隐藏的不拦（画不出来，拦着就永远交不了）', () => {
-  assert.deepEqual(plain(pendingMarks(['f_reason', 'f_hidden'], new Set(['f_hidden']))), ['f_reason'])
-  assert.deepEqual(plain(pendingMarks([], new Set())), [])
+test('拦提交只看显示着的、能填的字段：按条件隐藏的、不在当前表单里的都不拦（拦着就永远交不了）', () => {
+  const editable = new Set(['f_reason', 'f_hidden'])
+  assert.deepEqual(plain(pendingMarks(['f_reason', 'f_hidden'], new Set(['f_hidden']), editable)), ['f_reason'])
+  assert.deepEqual(plain(pendingMarks(['f_reason', 'f_gone'], new Set(), editable)), ['f_reason'])
+  assert.deepEqual(plain(pendingMarks([], new Set(), editable)), [])
+})
+
+// #500 评审第 1 条：去网页端核对完回来，本地标记是进屏时的旧值
+test('和服务端草稿对标记：只删不加，没有草稿 / 取不到时原样不动', () => {
+  const local = ['f_reason', 'f_amount']
+  // 网页端点过金额的「没问题」
+  assert.deepEqual(plain(syncMarks(local, ['f_reason'])), ['f_reason'])
+  // 服务端有、本地已经改过去掉了的，不加回来
+  assert.deepEqual(plain(syncMarks(['f_reason'], ['f_reason', 'f_amount'])), ['f_reason'])
+  // 网页端全核对完
+  assert.deepEqual(plain(syncMarks(local, [])), [])
+  // 草稿没了 / 取失败：确认不了的不替人当成核对过
+  assert.equal(syncMarks(local, null), local)
+  assert.equal(syncMarks(local, undefined), local)
+  // 没变返回同一个数组（调用方据此不 setState、不白存）
+  assert.equal(syncMarks(local, ['f_amount', 'f_reason', 'f_other']), local)
+})
+
+test('自动保存比的内容带着标记：只有标记变了也算变了', () => {
+  const form = { f_reason: '见客户' }
+  assert.notEqual(draftSnapshot(form, ['f_reason']), draftSnapshot(form, []))
+  assert.equal(draftSnapshot(form, ['f_reason']), draftSnapshot({ f_reason: '见客户' }, ['f_reason']))
 })
 
 test('存草稿：读到的标记原样写回服务端，不再写死空数组', async () => {

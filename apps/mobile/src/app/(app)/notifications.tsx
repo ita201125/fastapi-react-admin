@@ -20,7 +20,7 @@ import { NOTIFICATION_CATEGORY, type Notification } from '@/lib/contract'
 import { relativeTime } from '@/lib/datetime'
 import { noticeIdFromSource, noticesKey } from '@/lib/notices'
 import { useUnread } from '@/lib/notifications'
-import { mapPagedItems, nextPageParam } from '@/lib/paging'
+import { mapPagedItems, nextPageParam, uniqueItems } from '@/lib/paging'
 
 type Filter = 'all' | 'unread'
 
@@ -76,7 +76,8 @@ export default function NotificationsScreen() {
     getNextPageParam: nextPageParam,
   })
 
-  const items = React.useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? null, [list.data])
+  // 🔴 按 id 去重：翻页期间来了新通知，第 2 页会和第 1 页重叠一条（重复显示、FlatList 重复 key）
+  const items = React.useMemo(() => (list.data ? uniqueItems(list.data.pages) : null), [list.data])
   // 首屏失败才占整屏；翻页失败挂在列表底部（前面的数据是好的），下拉刷新失败走 toast —— 三个分开（见 users/index.tsx）
   const firstPageError = list.isError && items === null ? errText(list.error) : null
   const nextPageError = list.isFetchNextPageError ? errText(list.error) : null

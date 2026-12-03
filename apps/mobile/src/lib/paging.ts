@@ -37,3 +37,24 @@ export function mapPagedItems<T, P extends { items: T[] }, D extends { pages: P[
   })
   return changed ? { ...data, pages } : data
 }
+
+/**
+ * 把各页摊平成一条条，**按 id 去重、保留第一次出现的**。
+ *
+ * 🔴 按页码翻页时，翻页期间来了新通知会把整张表往后推一格：第 2 页的第一条就是第 1 页的最后一条。
+ * 不去重的话同一条显示两遍，`FlatList` 还会报重复 key（#500 评审）。保留先出现的那条 —— 它在更靠前的页里，
+ * 乐观更新改的也是它
+ */
+export function uniqueItems<T extends { id: string | number }>(pages: readonly { items: readonly T[] }[]): T[] {
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const p of pages) {
+    for (const x of p.items) {
+      const key = String(x.id)
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(x)
+    }
+  }
+  return out
+}

@@ -21,7 +21,7 @@ function load(relative) {
   return exports
 }
 
-const { nextPageParam, mapPagedItems } = load('../src/lib/paging.ts')
+const { nextPageParam, mapPagedItems, uniqueItems } = load('../src/lib/paging.ts')
 
 test('下一页按 total_pages 判，最后一页刚好装满时不多要一页空的', () => {
   assert.equal(nextPageParam({ page: 1, total_pages: 3 }), 2)
@@ -86,4 +86,18 @@ test('乐观标已读：只改那一条所在的页，其余页引用不变；�
   assert.equal(data.pages[1].items[0].read_time, null)
   assert.equal(mapPagedItems(data, mark('zzz')), data)
   assert.equal(mapPagedItems(undefined, mark('a')), undefined)
+})
+
+// #500 评审第 3 条：翻页期间来了新通知，整张表往后推一格，第 2 页的第一条就是第 1 页的最后一条
+test('摊平各页按 id 去重，保留第一次出现的', () => {
+  const pages = [
+    { items: [{ id: '3', v: 'p1' }, { id: '2', v: 'p1' }] },
+    { items: [{ id: '2', v: 'p2' }, { id: '1', v: 'p2' }] },
+  ]
+  const out = uniqueItems(pages)
+  // vm 里造的数组原型和本 realm 不同，展开成本 realm 的数组再比
+  assert.deepEqual([...out].map((x) => `${x.id}:${x.v}`), ['3:p1', '2:p1', '1:p2'])
+  // 数字和字符串形式的同一个 id 也算重复（雪花 ID 一律字符串，旧接口偶尔给数字）
+  assert.equal(uniqueItems([{ items: [{ id: 7 }] }, { items: [{ id: '7' }] }]).length, 1)
+  assert.equal(uniqueItems([]).length, 0)
 })

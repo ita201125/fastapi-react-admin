@@ -441,9 +441,13 @@ export function useDraft(code: string, enabled: boolean) {
     enabled,
     staleTime: Infinity,
     gcTime: 0,
-    queryFn: async () =>
-      (await api.GET('/api/v1/sys/workflow/drafts/{code}', { params: { path: { code } } })) as Draft | null,
+    queryFn: () => fetchDraft(code),
   })
+}
+
+/** 直接取一次草稿（不走缓存）：回前台 / 提交被拦 / 自动保存前，拿服务端**现在**的 `ai_filled` 对一下（`lib/ai-marks.ts`） */
+export async function fetchDraft(code: string): Promise<Draft | null> {
+  return (await api.GET('/api/v1/sys/workflow/drafts/{code}', { params: { path: { code } } })) as Draft | null
 }
 
 /** 草稿列表（「发起审批」那一屏的「草稿」标记）。只刷列表本身，别连带把正在填的那份草稿重取 */
