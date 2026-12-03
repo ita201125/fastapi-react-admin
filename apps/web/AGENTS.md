@@ -131,3 +131,22 @@ HTTPS 生产配置另外显式设 `COOKIE_SECURE=true`（生产示例已开启�
 - `BUILD_ID` 钉成 `dev`（和开发期编译进去的值相同），否则 `new-version.spec.ts` 会被真的轮询抢先弹出卡片。
 - ⚠️ 本地 `reuseExistingServer` 是开着的：1126 上已经有一个前端在跑时，`E2E_PREVIEW=1` **不会**重新构建，
   实际测的是那个已有的服务。要照 CI 跑就先把 1126 上的进程停掉。
+
+## 🔴 `parseSearch` 不能套 `parseSearchWith`：雪花 ID 会被先转成 number（#499）
+
+**症状**：地址栏是 `?c=2239776241832038400`，页面拿到的 `search.c` 却是 **number**。值一位不差，类型变了 ——
+`id === search.c` 永远不成立、按 id 拼的 react-query key 对不上，表现在 AI 对话页是「气泡和报错被清掉、左栏不高亮」，
+而且只对一部分 ID 发生（E2E 偶发红，见 [`ai-chat` 分册](../../packages/platform/src/pages/ai-chat/AGENTS.md)）。
+
+**根因**：`lib/search-params.ts` 原来是 `parseSearchWith(parseValue)`。TanStack 的 `parseSearchWith` 先过自己的 `qss.decode`，
+它对每个值跑 `toValue`：`+v + '' === v` 就转成 number。我们的 `parseValue`（超安全范围的纯整数保持字符串，硬纪律 6 那道闸）
+只收得到**还是字符串**的值 —— 被 `toValue` 转过的已经不归它管了。雪花 ID 在 2^60～2^61 之间、是 256 的倍数时是精确的双精度数，
+末尾再是 `00` 时最短十进制写法就是它自己，于是过得了 `toValue`。`2202097973238829056` 那种（原始事故里的角色 ID）写回来是 `…829000`、
+过不了，所以原来的守卫测试一直绿。
+页面经 `onSearchChange` 写进去的是字符串，页签快照里读回来的却是 number（临时在 tab-store 上挂订阅打日志实测，失败那 4 轮都是）。
+
+**修法**：自己拆 query 串，每个值只过一遍 `parseValue`；同一个键多次出现收成数组（同 `qss.decode`）。
+
+**实测证据**（2026-12-03）：`scripts/tests/search-params.test.mjs`（`pnpm test:ci`，Node 22 直接 import 这份 .ts）5 条；
+换回 `parseSearchWith(parseValue)` 红 2 条（「整的」ID 解析成 number · 写出去读不回来），另一条断言 qss 的 `toValue` 真会把那批 ID 转成 number（前提不成立时提醒回来看）。
+E2E `ai-chat-limit.spec.ts` 第二条把会话 ID 钉成 `2239776241832038400`，只换回旧解析时 3/3 红。

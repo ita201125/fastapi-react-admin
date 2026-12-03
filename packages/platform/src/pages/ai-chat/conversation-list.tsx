@@ -23,6 +23,8 @@ function ConversationRow({
   const { t } = useTranslation()
   return (
     <div
+      data-testid="ai-conversation-row"
+      data-active={active}
       className={`group relative flex items-center rounded-lg transition-colors ${
         active ? 'bg-accent' : 'hover:bg-accent/50'
       }`}

@@ -1,5 +1,3 @@
-import { parseSearchWith } from "@tanstack/react-router"
-
 /**
  * URL search 参数的解析 / 序列化。
  *
@@ -47,7 +45,31 @@ function stringifyValue(value: unknown): string {
   return parseValue(value) === value ? value : JSON.stringify(value)
 }
 
-export const parseSearch = parseSearchWith(parseValue)
+/**
+ * 🔴 **不能写成 `parseSearchWith(parseValue)`**（#499）。TanStack 的 `parseSearchWith` 先走自己的
+ * `qss.decode`，它对每个值跑 `toValue`：`String(+v) === v` 的数字串**在交给我们之前就已经变成了 number**，
+ * `parseValue` 只收得到还是字符串的那些。
+ *
+ * 雪花 ID 恰好有一批过得了这一关：它们是 256 的倍数（双精度在 2^60～2^61 之间的步长），
+ * 末尾又是 `00` 时最短十进制写法就是它自己 —— `2239776241832038400` 解出来是 number，
+ * `2239777129992687616` 还是字符串。值没变，**类型变了**：`c.id === activeId`、按 id 做的
+ * react-query key 全对不上。实测 AI 对话限流 E2E 约 1/15 的概率红，红不红只看这次建出来的会话 ID。
+ *
+ * 所以这里自己拆 query 串，每个值只过一遍 `parseValue`。同一个键出现多次时收成数组（和 `qss.decode` 一致）。
+ */
+export const parseSearch = (searchStr: string): Record<string, unknown> => {
+  const out: Record<string, unknown> = {}
+  new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr).forEach((raw, key) => {
+    const value = parseValue(raw)
+    if (!Object.hasOwn(out, key)) {
+      out[key] = value
+      return
+    }
+    const prev = out[key]
+    out[key] = Array.isArray(prev) ? [...prev, value] : [prev, value]
+  })
+  return out
+}
 
 /**
  * 地址栏里**不必编码的字符就别编码**。

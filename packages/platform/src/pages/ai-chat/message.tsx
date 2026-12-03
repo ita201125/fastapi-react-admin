@@ -120,7 +120,7 @@ export function MessageBubble({
     // 底色用主色淡染而不是 `bg-muted`：页面里别的灰块（卡片、表头、代码块）太多了，
     // 再来一个灰气泡就分不出哪块是"我说的话"。淡染跟着主题色走，换主题不会掉队。
     return (
-      <div className="flex justify-end">
+      <div className="flex justify-end" data-testid="ai-user-bubble">
         <div className="max-w-[85%] rounded-2xl rounded-br-md border border-primary/15 bg-primary/10 px-4 py-2.5 text-sm whitespace-pre-wrap">
           {bubble.content}
         </div>

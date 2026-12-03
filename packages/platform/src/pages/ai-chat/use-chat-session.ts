@@ -103,6 +103,11 @@ export function useChatSession(
   // 🔴 流式途中切会话 / 点「新建」时，原来只认 `inFlight` —— B 的历史被挡掉、界面停在「选中 B、显示 A 的全文」，
   // 再发一句就带着 `conversation_id: B` 发出去了（#329）。现在流只往自己那条气泡里写，气泡不在眼前就丢弃
   const stream = React.useRef<{ conversationId: string; bubbleId: string } | null>(null)
+  // 眼前这些气泡里有**本地刚发的一轮**，它属于哪个会话。流结束了也还记着，直到换去别的会话。
+  // 🔴 只靠上面的 `stream` 挡历史不够（#499）：新会话的第一句被**当场拒掉**（限流 429 / 401 / 网关 5xx，后端在开流之前就回了）
+  // 时，流在会话 ID 回流到 URL 之前就结束了，`stream` 已经清空 —— 等 `conversationId` 换成这个会话，回放 effect 走到
+  // 「历史还没回来，先清空」，用户那句话和那条报错一起消失；历史回来是空数组（被拒的那一轮没落库），也一样会盖掉
+  const localTurn = React.useRef<string | null>(null)
 
   const historyQuery = useQuery(messagesQuery(conversationId))
 
@@ -119,6 +124,12 @@ export function useChatSession(
       const s = stream.current
       if (inFlight.current && s && s.conversationId === conversationId && prev.some((b) => b.id === s.bubbleId)) {
         return prev
+      }
+      if (conversationId && localTurn.current === conversationId) {
+        // 本地刚发过一轮的就是这个会话：历史没回来不清空；回来的比眼前少，说明那一轮没落库（发出去就被拒了），也不盖
+        if (!data || data.length < prev.length) return prev
+      } else {
+        localTurn.current = null
       }
       // 换了会话、新会话的历史还没回来（或压根没有会话）：先清空，不能留着上一个会话的气泡
       if (!data) return []
@@ -192,6 +203,7 @@ export function useChatSession(
       const bubbleId = `a-${stamp}`
       inFlight.current = true
       stream.current = { conversationId: id, bubbleId }
+      localTurn.current = id
       setStreaming(true)
       // 首条消息 = 给这个会话命名。判据是"当前一条气泡都没有"，
       // ⚠️ 要在 setBubbles 之前算：那之后 bubbles 里已经有两条了
