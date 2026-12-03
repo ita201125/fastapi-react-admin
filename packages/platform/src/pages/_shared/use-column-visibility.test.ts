@@ -24,6 +24,13 @@ describe('列显隐 ↔ URL', () => {
     expect(parseHidden(hide, ['session_uuid'])).toEqual({})
   })
 
+  it('「恢复默认」写的是空对象：回到默认（不写 URL），不是全部显示', () => {
+    expect(serializeHidden({}, ['session_uuid'])).toBeUndefined()
+    expect(parseHidden(serializeHidden({}, ['session_uuid']), ['session_uuid'])).toEqual({ session_uuid: false })
+    // 没有默认隐藏列的页面，空对象同样是不写
+    expect(serializeHidden({})).toBeUndefined()
+  })
+
   it('默认之外再隐藏一列', () => {
     const hide = serializeHidden({ session_uuid: false, ip: false }, ['session_uuid'])
     expect(hide).toBe('ip,session_uuid')

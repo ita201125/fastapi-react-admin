@@ -8,13 +8,28 @@ export interface TraySummary {
   done: number
   failed: number
   canceled: number
+  /**
+   * 合并中（`finalizing`）的个数，**也算在 `active` 里**。取消全部 / 关浮窗不会取消它们（#495），
+   * 「会取消几个」要用 `active + queued - finalizing`
+   */
+  finalizing: number
   /** 还有在传 / 在排队的 */
   busy: boolean
 }
 
 export function traySummary(items: readonly Pick<UploadItem, 'status'>[]): TraySummary {
-  const s: TraySummary = { total: items.length, active: 0, queued: 0, done: 0, failed: 0, canceled: 0, busy: false }
+  const s: TraySummary = {
+    total: items.length,
+    active: 0,
+    queued: 0,
+    done: 0,
+    failed: 0,
+    canceled: 0,
+    finalizing: 0,
+    busy: false,
+  }
   for (const it of items) {
+    if (it.status === 'finalizing') s.finalizing++
     if (it.status === 'queued') s.queued++
     else if (isActive(it)) s.active++
     else if (it.status === 'done') s.done++

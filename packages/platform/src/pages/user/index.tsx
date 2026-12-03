@@ -15,6 +15,7 @@ import { PageHeader } from '../../shell/page-header'
 import { BulkBar, RefreshButton, ResetButton } from '../_shared/filters'
 import { listState, usePageRecovery } from '../_shared/list-query'
 import { deselect } from '../_shared/row-selection'
+import { BulkDeleteError } from './bulk-delete'
 import { useQuerySearch } from '../_shared/use-query-search'
 import { useUrlColumnVisibility } from '../_shared/use-column-visibility'
 import { useUrlColumnOrder } from '../_shared/use-column-order'
@@ -424,12 +425,15 @@ export function UserPage({
         onConfirm={async () => {
           // 部分失败（已删除的不会回滚）由全局 mutationCache 的 onError 弹 toast
           // 说清楚失败条数，弹窗不用再自己接一份一样的文案
-          // 选中清空放 finally：部分失败时成功的那几条已经删掉了，留着选中
-          // 再点一次批量删除会把它们再发一遍（#494）
+          // 逐条删、会部分成功：全成功清空选中；部分失败只剔除删掉的那些，
+          // 失败的留着选中，再点一次就是重试（#494 / #501 评审）
           try {
             await delMany.mutateAsync(selectedIds)
-          } finally {
             setRowSelection({})
+          } catch (e) {
+            if (e instanceof BulkDeleteError) setRowSelection(deselect(e.succeeded))
+            throw e
+          } finally {
             setBulkOpen(false)
           }
         }}

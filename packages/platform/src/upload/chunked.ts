@@ -78,8 +78,11 @@ export async function uploadChunked<R>(file: File, api: ChunkedApi<R>, opts: Chu
   let session: MultipartSession | null = null
   /**
    * 「查询会话」在途时的那个旧会话 id。🔴 这段窗口里用户点取消（#495），`session` 还是 null，
-   * 原来 catch 里的清理条件直接不成立：服务端会话没删、续传记录还在，刷新后浮窗又冒出
-   * 「1 项上传未完成」。取消就是放弃，这个 id 也要一样清掉。
+   * 原来 catch 里的清理条件直接不成立：续传记录还在，刷新后浮窗又冒出「1 项上传未完成」。
+   *
+   * ⚠️ 只删**本地**续传记录，**不** DELETE 服务端会话（#501 评审）：还没确认它活着、也没确认谁在用 ——
+   * 同一个浏览器的另一个标签页可能正拿着同一个指纹接着传（续传记录在 localStorage 里是共享的）。
+   * 服务端会话交给定时清理（24 小时没动静过期）。
    */
   let pendingId: string | null = null
   try {
@@ -87,9 +90,11 @@ export async function uploadChunked<R>(file: File, api: ChunkedApi<R>, opts: Chu
     const known = resume?.get(fp)
     if (known) {
       pendingId = known.upload_id
-      session = await api.status(known.upload_id)
-      // 先判取消再清：取消常常是在 status 挂起时点的，结果要等它回来才轮到这里
+      const found = await api.status(known.upload_id)
+      // 先判取消再认领：取消常常是在 status 挂起时点的，结果要等它回来才轮到这里。
+      // 这时 `found` 不能赋给 session —— 赋了 catch 就会把它当成「我们的会话」去 DELETE
       signal.throwIfAborted()
+      session = found
       pendingId = null
       // 会话还活着但对不上（服务端换了分片大小、文件被改过）就不续了，重开一个
       if (session && session.size !== file.size) session = null
@@ -194,15 +199,15 @@ export async function uploadChunked<R>(file: File, api: ChunkedApi<R>, opts: Chu
     resume?.remove(fp)
     return result
   } catch (err) {
-    const abandonId = session?.upload_id ?? pendingId
     if (
-      abandonId &&
+      (session || pendingId) &&
       !(opts.signal.reason instanceof UploadSessionEndedError) &&
       (opts.signal.aborted || (err instanceof Error && err.name === 'AbortError'))
     ) {
-      // 取消 = 放弃：服务端的分片和会话一起清（失败了也无所谓，定时清理会兜底）
+      // 取消 = 放弃：续传记录删掉；服务端的分片和会话只在确认是本轮在用的时候清
+      // （失败了也无所谓，定时清理会兜底）。查询会话还没回来就取消的，只删本地记录（见 pendingId）
       resume?.remove(fp)
-      await api.abort(abandonId).catch(() => {})
+      if (session) await api.abort(session.upload_id).catch(() => {})
     }
     throw err
   } finally {

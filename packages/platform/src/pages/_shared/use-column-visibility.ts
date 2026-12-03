@@ -14,11 +14,18 @@ export function parseHidden(hide: string | undefined, defaultHidden: readonly st
   return Object.fromEntries(ids.map((id) => [id, false]))
 }
 
-/** 列显隐 state → URL 里的 `hide`。和默认一致时返回 `undefined`，URL 保持干净 */
+/**
+ * 列显隐 state → URL 里的 `hide`。和默认一致时返回 `undefined`，URL 保持干净。
+ *
+ * 🔴 **一个键都没有的 `{}` 是「恢复默认」**（`DataTableColumnVisibility` 的按钮写的就是它），
+ * 返回 `undefined`；逐列勾出来的状态带着显式的 `true` 键，那才写 `HIDE_NONE`。
+ * 不分开的话在线用户页点「恢复默认」反而把默认隐藏的 UUID 列勾了出来、URL 写成 `hide=-`（#501 评审）。
+ */
 export function serializeHidden(
   state: ColumnVisibilityState,
   defaultHidden: readonly string[] = []
 ): string | undefined {
+  if (Object.keys(state).length === 0) return undefined
   const hidden = Object.entries(state)
     .filter(([, visible]) => visible === false)
     .map(([id]) => id)

@@ -173,7 +173,19 @@ const queue = createUploadQueue<FileItem>(
       })
     },
   },
-  { onDone: () => invalidateFiles() },
+  {
+    onDone: () => invalidateFiles(),
+    /**
+     * 浮窗关着的时候失败要自己说出来（#495）：关浮窗时合并中的那几项不会被取消、在后台继续，
+     * 它们之后失败的话浮窗不在，没有任何地方看得到。开着的时候行上已经写着「失败」，不重复弹
+     */
+    onError: (item) => {
+      if (useUploadStore.getState().open) return
+      toast.error(t('{{name}} 上传失败：{{err}}', { name: item.name, err: item.error ?? t('未知错误') }), {
+        timeout: 8000,
+      })
+    },
+  },
 )
 
 export const useUploadStore = create<UploadTrayState>()((set, get) => {

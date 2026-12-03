@@ -344,10 +344,11 @@ export function NoticePage({
         destructive
         pending={del.isPending}
         onConfirm={async () => {
+          // 一次请求、全成全败：成功才清选中，失败时选中留着好重试
           try {
             await del.mutateAsync(selectedIds)
-          } finally {
             setRowSelection({})
+          } finally {
             setBulkOpen(false)
           }
         }}

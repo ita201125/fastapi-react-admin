@@ -318,7 +318,7 @@ describe('uploadChunked', () => {
     expect(resume.list()).toEqual([])
   })
 
-  it('🔴 「查询会话」在途时取消也算放弃：用旧会话 id 清服务端、删续传记录（#495）', async () => {
+  it('🔴 「查询会话」在途时取消也算放弃：删本地续传记录，不 DELETE 服务端会话（#495 / #501 评审）', async () => {
     const server = fakeServer(10)
     const resume = createResumeStore('user-a', memoryStorage())
     const file = fileOf(bytes(15))
@@ -338,9 +338,10 @@ describe('uploadChunked', () => {
       sleep: noSleep,
     })
     controller.abort()
-    pending.resolve(null)
+    // 会话其实还活着（可能是另一个标签页在用）：取消时不能顺手把它删了
+    pending.resolve({ upload_id: 'old', name: 'f', size: 15, chunk_size: 10, total_parts: 2, uploaded_parts: [1] })
     await expect(run).rejects.toMatchObject({ name: 'AbortError' })
-    expect(server.calls).toEqual(['abort old'])
+    expect(server.calls).toEqual([])
     expect(resume.list()).toEqual([])
   })
 

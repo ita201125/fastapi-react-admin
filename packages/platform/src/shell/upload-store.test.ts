@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { tokenStore } from '../api-client/token-store'
 import { createResumeStore, fingerprint, type ResumeEntry } from '../upload/resume'
-import { memoryStorage } from '../upload/test-utils'
+import { deferred, memoryStorage } from '../upload/test-utils'
 import { useUploadStore } from './upload-store'
 
 const client = vi.hoisted(() => ({
@@ -84,5 +84,67 @@ describe('从浮窗「继续」的续传（#495）', () => {
     await continueFromTray()
     expect(client.api.POST).not.toHaveBeenCalled()
     expect(toast.warning).not.toHaveBeenCalled()
+  })
+})
+
+/** 走分片：阈值 1 字节；status('old') 第一次（浮窗核对）活着、第二次（真正续传时）已过期 */
+function chunkedServer() {
+  const complete = deferred<{ id: string }>()
+  let oldLookups = 0
+  client.api.GET.mockImplementation(async (path: string) => {
+    if (path.includes('/check?')) return null
+    if (path.endsWith('/upload-policy')) return { chunk_threshold: 1, chunk_size: 10 }
+    if (path.endsWith('/multipart/old')) {
+      oldLookups++
+      if (oldLookups === 1)
+        return { upload_id: 'old', size: file.size, chunk_size: 10, total_parts: 1, uploaded_parts: [] }
+      throw Object.assign(new Error('gone'), { httpStatus: 404 })
+    }
+    throw new Error(`unexpected request ${path}`)
+  })
+  client.api.POST.mockImplementation(async (path: string) => {
+    if (path.endsWith('/multipart'))
+      return { upload_id: 'fresh', size: file.size, chunk_size: 10, total_parts: 1, uploaded_parts: [] }
+    if (path.endsWith('/complete')) return complete.promise
+    return null
+  })
+  client.uploadBlob.mockResolvedValue(undefined)
+  return complete
+}
+
+describe('续传时旧会话已过期、重开分片会话（#501 评审）', () => {
+  it.each([
+    ['attach', { attach: { target_type: 'notice', target_id: '2049629108245233000' } }],
+    ['needsReattach', { needsReattach: true }],
+  ] as const)('新写入的续传记录仍带 %s —— 再刷新一次也能补上', async (_label, extra) => {
+    seed(extra)
+    chunkedServer()
+    useUploadStore.getState().bind(vi.fn())
+    await vi.waitFor(() => expect(useUploadStore.getState().resumable).toHaveLength(1))
+    useUploadStore.getState().continueResumable(fp, file)
+    await vi.waitFor(() => expect(useUploadStore.getState().items[0]?.status).toBe('finalizing'))
+    expect(createResumeStore(user).get(fp)).toMatchObject({ upload_id: 'fresh', ...extra })
+  })
+})
+
+describe('关浮窗后合并中的那一项（#495 / #501 评审）', () => {
+  it('关掉浮窗不取消它；之后失败要弹 toast（浮窗不在，行上看不到）', async () => {
+    const complete = chunkedServer()
+    useUploadStore.getState().enqueue([file])
+    await vi.waitFor(() => expect(useUploadStore.getState().items[0]?.status).toBe('finalizing'))
+    useUploadStore.getState().close()
+    expect(useUploadStore.getState().items[0]?.status).toBe('finalizing')
+    complete.reject(new Error('merge failed'))
+    await vi.waitFor(() => expect(useUploadStore.getState().items[0]?.status).toBe('failed'))
+    expect(toast.error).toHaveBeenCalledTimes(1)
+  })
+
+  it('浮窗开着时失败不重复弹（行上已经写着失败）', async () => {
+    const complete = chunkedServer()
+    useUploadStore.getState().enqueue([file])
+    await vi.waitFor(() => expect(useUploadStore.getState().items[0]?.status).toBe('finalizing'))
+    complete.reject(new Error('merge failed'))
+    await vi.waitFor(() => expect(useUploadStore.getState().items[0]?.status).toBe('failed'))
+    expect(toast.error).not.toHaveBeenCalled()
   })
 })

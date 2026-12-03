@@ -472,10 +472,11 @@ export function DictPage({
         description={t('确定删除选中的 {{n}} 个字典项吗？', { n: selectedIds.length })}
         confirmText={t("删除")} destructive pending={rmData.isPending}
         onConfirm={async () => {
+          // 一次请求、全成全败：成功才清选中，失败时选中留着好重试
           try {
             await rmData.mutateAsync(selectedIds)
-          } finally {
             setRowSelection({})
+          } finally {
             setBulkOpen(false)
           }
         }}

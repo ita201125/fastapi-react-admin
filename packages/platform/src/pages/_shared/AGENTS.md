@@ -230,7 +230,7 @@ ego 浏览器逐处实测（CDP `Fetch` 回 502，带跨域头）八处都对，
 
 | 症状 | 根因 | 修法 |
 |---|---|---|
-| 勾 A、B → 行菜单单删 A → 批量条还是「已选 2」，批量删除把 A 再发一遍（用户页逐条 DELETE，弹「1 / 2 项删除失败」而 B 其实删掉了） | 选中态按 `getRowId` 存，单删成功后没人剔除那个 id；批量删除部分失败时 `setRowSelection({})` 写在 `await` 后面、被 throw 跳过 | 单删成功后 `setRowSelection(deselect([id]))`（[row-selection.ts](row-selection.ts)）；批量清选中挪进 `finally`。用户 / 字典项 / 通知公告三页 |
-| 字典页、在线用户页隐掉的列 F5 后又冒出来 | 两页还在用 `React.useState`，违反硬纪律 2 | 都换成 `useUrlColumnVisibility`（路由 schema 补 `hide`）。在线用户的 UUID 列**默认隐藏**：hook 多一个 `defaultHidden`，URL 没有 `hide` = 按默认；和默认一致不写 URL；把默认隐藏的也勾出来时写 `hide=-`（`HIDE_NONE`）——不写的话「全显示」和「没碰过」都是没有 `hide`，下一次渲染又被默认值摁回去，和在线用户页「不限」那条同一个坑 |
+| 勾 A、B → 行菜单单删 A → 批量条还是「已选 2」，批量删除把 A 再发一遍（用户页逐条 DELETE，弹「1 / 2 项删除失败」而 B 其实删掉了） | 选中态按 `getRowId` 存，单删成功后没人剔除那个 id；批量删除部分失败时 `setRowSelection({})` 写在 `await` 后面、被 throw 跳过 | 单删成功后 `setRowSelection(deselect([id]))`（[row-selection.ts](row-selection.ts)），用户 / 字典项 / 通知公告三页。批量删除按接口形状分：字典项 / 公告是一次请求、全成全败，**成功才清选中**，失败时选中留着好重试（第一版一律挪进 `finally`，整批失败也清空了，#501 评审）；用户页逐条 DELETE、会部分成功，`user/bulk-delete.ts` 的 `BulkDeleteError` 带出成功的 id，只剔除那些 |
+| 字典页、在线用户页隐掉的列 F5 后又冒出来 | 两页还在用 `React.useState`，违反硬纪律 2 | 都换成 `useUrlColumnVisibility`（路由 schema 补 `hide`）。在线用户的 UUID 列**默认隐藏**：hook 多一个 `defaultHidden`，URL 没有 `hide` = 按默认；和默认一致不写 URL；把默认隐藏的也勾出来时写 `hide=-`（`HIDE_NONE`）——不写的话「全显示」和「没碰过」都是没有 `hide`，下一次渲染又被默认值摁回去，和在线用户页「不限」那条同一个坑。🔴 但**一个键都没有的 `{}` 是「恢复默认」**（列设置那个按钮写的就是它），要回到默认、不写 URL；第一版把它也当成全显示，点「恢复默认」反而把 UUID 列勾了出来（#501 评审）。逐列勾出来的状态带着显式 `true` 键，才写 `-` |
 
-**实测证据**（2026-12-03，只有单测，页面没在浏览器里走过）：`row-selection.test.ts` 3 条、`use-column-visibility.test.ts` 5 条；变异「不删 id」红 2 条、「全显示不写占位」红 1 条、「`hide` 缺省不用默认」红 1 条。页面里「单删后调 `deselect`」「批量清选中在 `finally`」只有类型检查。
+**实测证据**（2026-12-03，只有单测，页面没在浏览器里走过）：`row-selection.test.ts` 3 条、`use-column-visibility.test.ts` 5 条；变异「不删 id」红 2 条、「全显示不写占位」红 1 条、「`hide` 缺省不用默认」红 1 条。#501 评审跟进：`{}` 回到默认（变异红 1）· `bulk-delete.test.ts` 3 条（成功 id 取反，3 条全红）。页面里调 `deselect` / 只在成功时清选中的接线只有类型检查。

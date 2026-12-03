@@ -7,7 +7,7 @@ import {
   IconShieldLock, IconSignature, IconUpload, IconUser,
 } from '@tabler/icons-react'
 
-import { BASE_TIME_ZONE, formatDateTime } from '@admin/i18n'
+import { BASE_TIME_ZONE, formatDateTime, getDisplayTimeZone } from '@admin/i18n'
 import { Avatar, AvatarFallback, AvatarImage } from '@admin/ui/components/avatar'
 import { Badge } from '@admin/ui/components/badge'
 import { Button } from '@admin/ui/components/button'
@@ -32,6 +32,7 @@ import { MfaBlock } from './mfa-block'
 import { PasskeyBlock } from './passkey-block'
 import { NotifyPrefsPanel } from './notify-prefs-panel'
 import { RecentLogins } from './recent-logins'
+import { timezoneNotice } from './timezone-notice'
 import {
   AVATAR_MAX_BYTES, SOCIAL_SOURCES, passwordStatusQuery, socialBindingsQuery, useReauthUrl, useSendEmailCaptcha,
   useSaveTimeZone, useSocialBindingUrl, useUnbindSocial, useUpdateAvatar, useUpdateEmail,
@@ -389,6 +390,11 @@ function TimeZoneBlock({ me }: { me?: CurrentUser }) {
     }
   }, [])
 
+  // 比实际生效的显示时区：存的那个本设备不认识时已经回落了（见 timezone-notice.ts）。
+  // 不是响应式的，但 meQuery 的 queryFn 先设时区、再把 me 交给组件，me 变了这里跟着重算
+  const effectiveZone = getDisplayTimeZone()
+  const notice = timezoneNotice(me?.timezone, effectiveZone, browserZone)
+
   async function pick(v: string | null) {
     if (!v || v === me?.timezone) return
     setState(IDLE)
@@ -418,10 +424,18 @@ function TimeZoneBlock({ me }: { me?: CurrentUser }) {
           searchPlaceholder={t('搜索时区，如 Tokyo')}
           className="w-full max-w-md"
         />
-        {browserZone && me?.timezone && browserZone !== me.timezone && (
+        {notice === 'mismatch' && (
           <p className="text-xs text-muted-foreground" data-testid="p-timezone-mismatch">
             {t('这台设备的系统时区是 {{zone}}，和上面选的不一致 —— 界面按上面选的显示。', {
               zone: browserZone,
+            })}
+          </p>
+        )}
+        {notice === 'unsupported' && (
+          <p className="text-xs text-amber-700 dark:text-amber-300" data-testid="p-timezone-unsupported">
+            {t('这台设备不支持时区 {{zone}}，界面暂按系统时区 {{system}} 显示。', {
+              zone: me?.timezone,
+              system: effectiveZone,
             })}
           </p>
         )}
