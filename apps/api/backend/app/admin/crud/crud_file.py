@@ -94,8 +94,8 @@ class CRUDFile(DataScopedCRUD[File]):
         type: str | None,
         ext: str | None,
         created_by: int | None,
-        start_time: str | None,
-        end_time: str | None,
+        start_time: datetime | None,
+        end_time: datetime | None,
     ) -> Select:
         """
         获取文件列表查询表达式

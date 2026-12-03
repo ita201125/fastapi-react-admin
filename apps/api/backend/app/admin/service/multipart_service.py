@@ -292,9 +292,15 @@ class MultipartService:
         if not await redis_client.set(_lock_key(upload_id), '1', nx=True, ex=600):
             raise errors.ConflictError(msg=t('error.file.upload_finalizing'))
         try:
-            return await MultipartService._assemble(db, session, file_type.value, user_id)
+            record = await MultipartService._assemble(db, session, file_type.value, user_id)
+            # 🔴 先提交、再删分片和会话（#493）：反过来的话提交失败（连接抖动、死锁牺牲）时记录回滚了，
+            # 会话和分片却已经没了 —— 重试 complete 只能拿到 404，合并出来的对象成了没人认领的孤儿。
+            # 和 #394 修的「先动对象、后提交」是同一个形状。路由因此用 `CurrentSession`，事务在这里收。
+            await db.commit()
         finally:
             await redis_client.delete(_lock_key(upload_id))
+        await MultipartService._drop(await MultipartService._parts_target(db, session.storage_id), session)
+        return record
 
     @staticmethod
     async def _assemble(db: AsyncSession, session: MultipartSession, file_type: str, user_id: int) -> File:
@@ -351,7 +357,6 @@ class MultipartService:
                     'created_by': user_id,
                 },
             )
-        await MultipartService._drop(parts_target, session)
         return record
 
     @staticmethod

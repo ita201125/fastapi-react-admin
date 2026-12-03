@@ -421,6 +421,37 @@ def test_session_belongs_to_its_owner() -> None:
     _with_service(go)
 
 
+def test_failed_commit_keeps_the_session() -> None:
+    """🔴 #493：合并后提交失败（连接抖动、死锁牺牲），会话和分片要还在 —— 重试 complete 才不至于只能拿到 404。
+
+    原来 `_drop` 在 `_assemble` 末尾、提交之前；记录回滚了，会话和分片却已经删了。
+    变异：把 `_drop` 挪回 `db.commit()` 之前 → 红。
+    """
+
+    async def go(svc: Any, db: Any) -> None:
+        uid = (await svc.init(db=db, user_id=1, name='commit-fails.zip', size=1, public=False))['upload_id']
+
+        async def one_byte() -> AsyncIterator[bytes]:  # ruff: ignore[unused-async] - 异步生成器，ruff 误报
+            yield b'x'
+
+        await svc.put_part(db=db, upload_id=uid, part=1, user_id=1, body=one_byte(), content_length=1)
+
+        async def boom() -> None:  # ruff: ignore[unused-async] - 替身要和 db.commit 一样是协程
+            raise RuntimeError('提交失败')
+
+        real_commit, db.commit = db.commit, boom
+        try:
+            with pytest.raises(RuntimeError):
+                await svc.complete(db=db, upload_id=uid, user_id=1)
+        finally:
+            db.commit = real_commit
+        await db.rollback()
+        assert (await svc.status(upload_id=uid, user_id=1))['uploaded_parts'] == [1]
+        await svc.abort(db=db, upload_id=uid, user_id=1)
+
+    _with_service(go)
+
+
 # ─── 存储 ───────────────────────────────────────────────────────────────────
 
 
