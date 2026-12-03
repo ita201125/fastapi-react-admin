@@ -55,10 +55,13 @@ function stringifyValue(value: unknown): string {
  * `2239777129992687616` 还是字符串。值没变，**类型变了**：`c.id === activeId`、按 id 做的
  * react-query key 全对不上。实测 AI 对话限流 E2E 约 1/15 的概率红，红不红只看这次建出来的会话 ID。
  *
- * 所以这里自己拆 query 串，每个值只过一遍 `parseValue`。同一个键出现多次时收成数组（和 `qss.decode` 一致）。
+ * 所以这里自己拆 query 串，每个值只过一遍 `parseValue`。同一个键出现多次时收成数组，数组里的每一项也各过一遍 `parseValue`。
+ *
+ * 🔴 结果对象用 `Object.create(null)`（`qss.decode` 也是）：普通对象上 `out['__proto__'] = …` 是**改原型**，
+ * `?__proto__={"c":"…"}` 就能让 `search.c` 从原型上读出来、过得了 zod（PR #504 评审实测）。
  */
 export const parseSearch = (searchStr: string): Record<string, unknown> => {
-  const out: Record<string, unknown> = {}
+  const out: Record<string, unknown> = Object.create(null)
   new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr).forEach((raw, key) => {
     const value = parseValue(raw)
     if (!Object.hasOwn(out, key)) {

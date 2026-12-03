@@ -49,3 +49,9 @@ def test_deselected_items_make_it_partial(project: pytest.Pytester) -> None:
 @pytest.mark.parametrize('args', [('-x',), ('--maxfail', '3')])
 def test_stop_early_is_partial(project: pytest.Pytester, args: tuple[str, ...]) -> None:
     assert is_full_run(_config(project, *args), {}) is False
+
+
+@pytest.mark.parametrize('args', [('--ignore', 'suite/test_x.py'), ('--ignore-glob', 'suite/*_x.py')])
+def test_ignored_files_make_it_partial(project: pytest.Pytester, args: tuple[str, ...]) -> None:
+    # --ignore 的文件根本不收集，也不进 deselected：不判的话会把它们打到的接口报成「没打到」（PR #504 评审）
+    assert is_full_run(_config(project, *args), {}) is False

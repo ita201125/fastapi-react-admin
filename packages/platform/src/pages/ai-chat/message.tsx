@@ -25,6 +25,11 @@ export type Bubble = {
    * 刷新之后从历史里还原（后端把它们存进 `tool_calls`，见 `parseTurnItems`）。
    */
   confirms?: ConfirmCard[]
+  /**
+   * 这一轮**没落库**：发出去就被后端当场拒了（限流 429 / 401 / 网关 5xx，开流之前就回了）。
+   * 历史里永远不会有它，回放历史时要接在末尾留着，否则那句话和那条报错一起消失（#499，见 `history-merge.ts`）
+   */
+  localOnly?: boolean
 }
 
 /**

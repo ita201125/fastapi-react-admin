@@ -145,7 +145,9 @@ HTTPS 生产配置另外显式设 `COOKIE_SECURE=true`（生产示例已开启�
 过不了，所以原来的守卫测试一直绿。
 页面经 `onSearchChange` 写进去的是字符串，页签快照里读回来的却是 number（临时在 tab-store 上挂订阅打日志实测，失败那 4 轮都是）。
 
-**修法**：自己拆 query 串，每个值只过一遍 `parseValue`；同一个键多次出现收成数组（同 `qss.decode`）。
+**修法**：自己拆 query 串，每个值只过一遍 `parseValue`；同一个键多次出现收成数组，数组里每一项也各过一遍 `parseValue`
+（`qss.decode` 是每项过 `toValue`，所以这里的数组元素和原来不完全一样：超安全范围的纯整数照样是字符串）。
+结果对象是 `Object.create(null)`：普通对象的话 `?__proto__={"c":"…"}` 会改掉原型，`search.c` 从原型上读得出来、过得了 zod（评审实测）。
 
 **实测证据**（2026-12-03）：`scripts/tests/search-params.test.mjs`（`pnpm test:ci`，Node 22 直接 import 这份 .ts）5 条；
 换回 `parseSearchWith(parseValue)` 红 2 条（「整的」ID 解析成 number · 写出去读不回来），另一条断言 qss 的 `toValue` 真会把那批 ID 转成 number（前提不成立时提醒回来看）。

@@ -40,6 +40,15 @@ test("同一个键出现多次收成数组；原型上的名字不算「已经�
   assert.deepEqual(parseSearch("?toString=1"), { toString: 1 })
 })
 
+test("`?__proto__=…` 只是一个普通的键，改不了原型（PR #504 评审）", () => {
+  // 普通对象上 `out["__proto__"] = {c: …}` 是换原型：`search.c` 读得出来，zod 的 `c: z.string()` 照样过
+  const raw = rawParse(`?__proto__=${encodeURIComponent(JSON.stringify({ c: ROUND[0] }))}`)
+  assert.equal(Object.getPrototypeOf(raw), null)
+  assert.equal(raw.c, undefined, "原型被换掉了：c 从原型上读得出来")
+  assert.deepEqual(Object.keys(raw), ["__proto__"])
+  assert.deepEqual(raw["__proto__"], { c: ROUND[0] })
+})
+
 test("写出去的读得回来：ID 裸写，会被读成别的类型的字符串加引号", () => {
   for (const search of [{ c: ROUND[0] }, { c: UNROUND[0] }, { s: "123" }, { s: "true" }, { page: 3, q: "a b" }]) {
     assert.deepEqual(parseSearch(stringifySearch(search)), search)

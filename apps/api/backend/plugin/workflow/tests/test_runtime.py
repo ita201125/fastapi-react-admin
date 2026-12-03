@@ -121,7 +121,7 @@ def test_short_leave_runs_to_approved(client: TestClient, login: Login, uid: Uid
     assert pk in cc_ids('chenjing', unread=True), '别人标已读不能把陈静的那条也标掉'
     ok(client.put(f'/sys/workflow/instances/{pk}/cc-read', headers=login('chenjing')))
     assert pk not in cc_ids('chenjing', unread=True)
-    assert pk in cc_ids('chenjing', unread=False)
+    assert pk in cc_ids('chenjing', unread=False)  # unread=False 是「只看已读」（query_service.cc_me），不是「全部」
     notes = ok(client.get('/sys/notifications', headers=login('chenjing'), params={'category': 3}))['items']
     assert any(pk in (n['link'] or '') for n in notes)
     # 发起人收到「已通过」
