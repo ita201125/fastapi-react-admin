@@ -21,6 +21,8 @@ const searchSchema = z.object({
   refresh: z.coerce.number().int().min(0).max(3600).optional(),
   /** 摆开但还没填值的格子，逗号分隔；运算符不是默认值时写成 `key:op` */
   f: z.string().optional(),
+  /** 被隐藏的列 id，逗号分隔；缺省 = 只收起 UUID，`-` = 全部显示 */
+  hide: z.string().optional(),
   // 没有 `adv`：这一页的筛选全在前端做，用不上条件树
 })
 

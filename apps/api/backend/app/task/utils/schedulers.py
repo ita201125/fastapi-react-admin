@@ -34,6 +34,7 @@ from celery import current_app
 from celery.beat import ScheduleEntry, Scheduler, event_t
 from celery.schedules import crontab, schedule
 from celery.utils.log import get_logger
+from sqlalchemy import or_
 
 from backend.app.task.model.scheduler import TaskScheduler
 from backend.app.task.sync_db import sync_session
@@ -509,7 +510,12 @@ class DatabaseScheduler(Scheduler):
                     m = entry.model
                     if m.last_run_time is None:
                         continue
-                    db.query(TaskScheduler).filter(TaskScheduler.id == m.id).update(
+                    # 🔴 只在库里的触发记录比内存旧时才写（#493）：用户可以在接口上把 one_off 的计数清零
+                    # 来「再跑一次」，无条件回写会在 beat 重载前把内存里的旧计数（37）写回去，清零白做
+                    db.query(TaskScheduler).filter(
+                        TaskScheduler.id == m.id,
+                        or_(TaskScheduler.last_run_time.is_(None), TaskScheduler.last_run_time < m.last_run_time),
+                    ).update(
                         {
                             'last_run_time': m.last_run_time,
                             'total_run_count': m.total_run_count,

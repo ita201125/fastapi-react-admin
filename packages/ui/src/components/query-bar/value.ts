@@ -52,6 +52,24 @@ export function countActive(value: QueryValue, fields?: readonly FilterField[]):
 }
 
 /**
+ * 首次载入时该不该套用默认视图（#494）。
+ *
+ * 只在**当前没有已生效条件**时套用。从工作台卡片带条件跳进来、筛选后 F5、
+ * 打开别人分享的带条件链接 —— 这些时候地址栏里的条件就是用户要看的，
+ * 默认视图一盖，条件被静默替换，而界面上看着只是「换了一套筛选」。
+ *
+ * `current` 传 URL 里已生效的那份（`applied`），没有就传当前编辑值。
+ */
+export function defaultViewToApply<V extends { isDefault?: boolean }>(
+  views: readonly V[],
+  current: QueryValue,
+  fields?: readonly FilterField[]
+): V | undefined {
+  if (countActive(current, fields) > 0) return undefined
+  return views.find((v) => v.isDefault)
+}
+
+/**
  * 换运算符 / 换字段时把值迁过去，**能留就留**。
  *
  * 「包含 张」切成「等于」应该还是「张」—— 把值清掉是最惹人烦的那种贴心：
