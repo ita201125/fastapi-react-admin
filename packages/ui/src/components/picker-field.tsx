@@ -7,6 +7,8 @@ import { Popover, PopoverContent } from "@admin/ui/components/popover"
 import { useT } from "@admin/ui/lib/i18n"
 import { cn } from "@admin/ui/lib/utils"
 
+import { shouldIgnoreClose } from "./picker-field-state"
+
 /**
  * 「可以直接敲的输入框 + 下面弹一个面板」—— 日期 / 时间选择器的外壳（#266 的「手输」）。
  *
@@ -82,9 +84,11 @@ export function PickerField({
     <Popover
       open={open}
       onOpenChange={(next, details) => {
-        // 点的是输入框自己（没有 Trigger，Base UI 把它算成「浮层外面」）—— 不关
+        // 点的是输入框自己（没有 Trigger，Base UI 把它算成「浮层外面」）—— 不关。
+        // 只认 outside-press：Esc 的 keydown target 也是输入框，不能一起吞（见 picker-field-state）
         const target = details.event?.target
-        if (!next && target instanceof Node && boxRef.current?.contains(target)) return
+        const inside = target instanceof Node && Boolean(boxRef.current?.contains(target))
+        if (shouldIgnoreClose(next, details.reason, inside)) return
         onOpenChange(next)
       }}
     >

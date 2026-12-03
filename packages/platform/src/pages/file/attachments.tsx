@@ -72,6 +72,7 @@ export function FileAttachments({
   // 所以重试、重复选同一个文件都不会挂出重复行
   const uploader = useFileUploader({
     source: t('附件'),
+    attachTo: { target_type: targetType, target_id: targetId },
     onDone: (item) => {
       if (!item.result) return
       attach

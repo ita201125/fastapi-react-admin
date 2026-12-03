@@ -223,6 +223,8 @@ export function RichTextEditor({
 
       setUploading((n) => n + accepted.length)
       for (const file of accepted) {
+        // 剩下的也别传了：编辑器已经销毁，传上去只会多一个孤儿文件
+        if (editor.isDestroyed) break
         const id = newPlaceholderId()
         // 拖拽给的是落点，粘贴用当前光标
         const at = dropPos ?? editor.state.selection.from
@@ -230,6 +232,10 @@ export function RichTextEditor({
 
         try {
           const result = await images.upload(file)
+          // 🔴 上传期间编辑器被销毁了（关掉抽屉 / 切走记录，#494）：await 之后
+          // 再 dispatch 会抛，catch 里再 dispatch 一次再抛，成了未处理的 rejection。
+          // 结果直接丢掉 —— 那张图已经落库但没进正文，和「贴进来又删掉、没保存」一样是孤儿
+          if (editor.isDestroyed) break
           const pos = findPlaceholder(editor.state, id)
           const tr = removePlaceholder(editor.state, id)
           // pos 为 null = 用户在上传期间撤销/删掉了那一段。
@@ -246,6 +252,8 @@ export function RichTextEditor({
           }
           editor.view.dispatch(tr)
         } catch (e) {
+          // 编辑器已经没了：没有占位可撤、也没有地方显示提示
+          if (editor.isDestroyed) break
           editor.view.dispatch(removePlaceholder(editor.state, id))
           setNotice({
             kind: "failed",

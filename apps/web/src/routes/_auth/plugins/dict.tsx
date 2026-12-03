@@ -10,6 +10,8 @@ const searchSchema = z.object({
   q: z.string().optional(),
   page: z.coerce.number().int().min(1).optional(),
   size: z.coerce.number().int().min(1).max(100).optional(),
+  /** 被隐藏的列 id，逗号分隔 */
+  hide: z.string().optional(),
 })
 
 /** 页面由 TabOutlet 挂载；这里只声明 search schema / staticData / 权限 */

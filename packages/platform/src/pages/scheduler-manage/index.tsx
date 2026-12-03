@@ -130,15 +130,22 @@ export function SchedulerManagePage({
     () => [
       col.accessor('name', {
         header: t('任务名称'),
+        // 任务名是唯一的编辑入口 —— 没有编辑权限时渲染成纯文本（蓝色 = 能点，#494）。
+        // 不门禁的话只读角色能打开抽屉、填完保存才被后端 403
         cell: ({ row, getValue }) => (
-          <button
-            type="button"
-            data-testid={`edit-scheduler-${row.original.id}`}
-            onClick={() => { setEditing(row.original); setFormOpen(true) }}
-            className="text-sm font-medium text-primary underline-offset-2 hover:underline"
+          <Can
+            perm="task:scheduler:edit"
+            fallback={<span className="text-sm font-medium">{getValue()}</span>}
           >
-            {getValue()}
-          </button>
+            <button
+              type="button"
+              data-testid={`edit-scheduler-${row.original.id}`}
+              onClick={() => { setEditing(row.original); setFormOpen(true) }}
+              className="text-sm font-medium text-primary underline-offset-2 hover:underline"
+            >
+              {getValue()}
+            </button>
+          </Can>
         ),
       }),
       col.accessor('task', {

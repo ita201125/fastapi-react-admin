@@ -240,10 +240,10 @@ export const candidateUsersQuery = (p: { keyword?: string; page: number; size: n
   })
 
 /**
- * 某个用户的**全部**角色。
+ * 某个用户的**全部**角色（现查，不走列表缓存）。
  *
- * 列表接口带 `role` 过滤时返回的 `roles` 只剩被过滤的那一个（见 crud_user.get_select
- * 里的注释），所以「移出后他还剩几个角色」这种判断必须单独查。
+ * 「移出后他还剩几个角色」要按确认那一刻的真实值判断，见 `role-users.tsx` 的 `RemoveHint`。
+ * 列表接口带 `role` 过滤时 `roles` 现在也是完整的（`crud_user.get_select` 用子查询过滤）。
  */
 export const userRolesQuery = (userId: string) =>
   queryOptions({
