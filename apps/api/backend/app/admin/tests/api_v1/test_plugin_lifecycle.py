@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -383,3 +384,45 @@ def test_reinstall_drops_the_comment_of_a_skipped_key(
     env = (tree.parent / '.env').read_text(encoding='utf-8')
     assert '真密钥' not in env, f'跳过的键的注释留在末尾、压在别的键上：{env!r}'
     assert '# 新键\nNEW_KEY=1' in env
+
+
+# ---------- 经接口安装（`POST /sys/plugins`，#499 补的：上面都直接调 installer，接口本身没被打到过） ----------
+
+
+def _upload(client: TestClient, headers: dict[str, str], path: Path) -> Any:
+    with path.open('rb') as fh:
+        return client.post(
+            '/sys/plugins',
+            headers=headers,
+            params={'type': 'zip'},
+            files={'file': (path.name, fh, 'application/zip')},
+        )
+
+
+def test_install_endpoint_installs_a_zip_in_dev(
+    client: TestClient, token_headers: dict[str, str], tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def ok(_plugin: str | None = None) -> None:  # ruff: ignore[unused-async]
+        return None
+
+    monkeypatch.setattr(installer, 'install_requirements_async', ok)
+    res = _upload(client, token_headers, Path(_zip(tree.parent, 'demo')))
+    assert (res.status_code, res.json()['code']) == (200, 200), res.text
+    assert 'demo' in res.json()['msg'], '安装成功的提示要说出插件名'
+    assert (tree / 'demo' / 'plugin.toml').is_file(), '接口说成功了，插件目录却没解出来'
+    assert 'NEW_KEY=1' in (tree.parent / '.env').read_text(encoding='utf-8'), '.env.example 里的新键没追加进 .env'
+
+
+def test_install_endpoint_refuses_outside_dev_and_without_a_file(
+    client: TestClient, token_headers: dict[str, str], tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """生产环境不许从界面装插件（装进去的是任意代码）；zip 类型不带文件要说清楚，不能 500"""
+    monkeypatch.setattr(settings, 'ENVIRONMENT', 'prod')
+    res = _upload(client, token_headers, Path(_zip(tree.parent, 'demo')))
+    assert res.status_code == 400, res.text
+    assert not (tree / 'demo').exists()
+    assert (tree.parent / '.env').read_text(encoding='utf-8') == ENV
+
+    monkeypatch.setattr(settings, 'ENVIRONMENT', 'dev')
+    res = client.post('/sys/plugins', headers=token_headers, params={'type': 'zip'})
+    assert res.status_code == 400, res.text

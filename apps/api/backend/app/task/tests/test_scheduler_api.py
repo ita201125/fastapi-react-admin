@@ -534,6 +534,61 @@ def test_end_time_without_clock_silently_drops_the_last_day(client: TestClient, 
         assert with_clock > date_only, '只给日期没有丢掉任何东西，这条用例失去意义'
 
 
+def test_delete_results_removes_only_the_given_rows(client: TestClient, token_headers, seeded_results):
+    """`DELETE /tasks/results`（#499 补的）：删点名的那两条，同一批的另两条还在"""
+    tag = seeded_results['tag']
+    items = _query(client, token_headers, tag)
+    by_key = {i['task_id'].rsplit('-', 1)[-1]: i['id'] for i in items}
+    assert set(by_key) == {'h1', 'd1', 'd5', 'd10'}, '前提：垫的四条都在'
+
+    res = client.request('DELETE', '/tasks/results', headers=token_headers, json={'pks': [by_key['d1'], by_key['d5']]})
+    assert (res.status_code, res.json()['code']) == (200, 200), res.text
+    assert _keys(_query(client, token_headers, tag)) == {'h1', 'd10'}
+
+
+def test_run_now_sends_the_stored_task_with_its_arguments(client: TestClient, token_headers, uniq, monkeypatch):
+    """`POST /tasks/schedulers/{pk}/run`（#499 补的）：按库里存的任务名 / 参数 / 队列派一次，返回 celery 的 task_id。
+
+    不连 broker：打桩 `celery_app.send_task`，断言它收到的就是这条调度存的东西 ——
+    参数是 JSON 文本落库的，读出来没 `json.loads` 的话发出去的是一个字符串
+    """
+    from types import SimpleNamespace
+
+    from backend.app.task.celery import celery_app
+
+    sent: list[tuple] = []
+    monkeypatch.setattr(
+        celery_app, 'send_task', lambda name, **kw: sent.append((name, kw)) or SimpleNamespace(id='pytest-task-id')
+    )
+    r = client.post(
+        BASE,
+        headers=token_headers,
+        json={
+            'name': uniq,
+            'task': 'maintenance.prune_logs',
+            'type': 1,
+            'crontab': '15 3 * * *',
+            'kwargs': '{"days": 30}',
+        },
+    )
+    assert r.json()['code'] == 200, r.text
+    pk = r.json()['data']['id']
+    try:
+        res = client.post(f'{BASE}/{pk}/run', headers=token_headers)
+        assert (res.status_code, res.json()['code'], res.json()['data']) == (200, 200, 'pytest-task-id'), res.text
+        assert len(sent) == 1
+        name, kw = sent[0]
+        assert name == 'maintenance.prune_logs'
+        assert kw['args'] == []
+        assert kw['kwargs'] == {'days': 30}
+
+        missing = client.post(f'{BASE}/999999999999999999/run', headers=token_headers)
+        assert missing.status_code == 404
+        assert len(sent) == 1, '不存在的调度不能派任务'
+    finally:
+        client.request('DELETE', BASE, headers=token_headers, json={'pks': [pk]})
+
+
 def test_every_schedule_in_db_points_at_a_registered_task(client: TestClient, token_headers):
     """🔴 库里每一条启用的调度，任务名都必须真的注册过。
 

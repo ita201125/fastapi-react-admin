@@ -7,6 +7,7 @@ from starlette.testclient import TestClient
 from backend.core.conf import settings
 from backend.database.db import get_db, get_db_transaction
 from backend.main import app
+from backend.tests.utils.coverage_report import is_full_run
 from backend.tests.utils.db import async_test_db_session, override_get_db, override_get_db_transaction
 
 # 重载数据库
@@ -207,16 +208,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:
     """
     import re
 
-    if not _ENDPOINT_HITS:
-        return
-    opt = config.option
-    if getattr(opt, 'keyword', None) or getattr(opt, 'markexpr', None):
-        return
-    # ⚠️ **要看真实命令行参数，不能看 `config.args`** —— 后者被 `pyproject.toml`
-    # 的 `testpaths` 填满了（那几个目录），拿它判断会把「跑整套」也误判成局部，
-    # 于是报告永远不出现（实测：全绿但一个字都不打）。
-    cli = [a for a in config.invocation_params.args if not a.startswith('-')]
-    if cli:
+    if not _ENDPOINT_HITS or not is_full_run(config, terminalreporter.stats):
         return
 
     spec_paths = app.openapi()['paths']

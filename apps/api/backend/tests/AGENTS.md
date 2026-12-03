@@ -8,39 +8,28 @@
 
 ```bash
 pnpm test                     # = turbo test → apps/api 的 pytest
-cd apps/api && uv run pytest backend/app/admin/tests/api_v1/test_file.py -q
+cd apps/api && uv run --no-sync pytest backend/app/admin/tests/api_v1/test_file.py
 ```
 
-**测试跑在独立的 `fba_test` 库上**（`backend/conftest.py` 覆盖了 `get_db`，
-另有一个 autouse fixture 补上三处不走依赖注入的会话，见上一节），
-不是开发库。第一次要手工准备，否则报的是一句看不出原因的 sqlalchemy 连接错误：
+**测试跑在独立的 `<DATABASE_SCHEMA>_test` 库上**（默认 `fba_test`；`backend/conftest.py` 覆盖了 `get_db`，
+另有一个 autouse fixture 补上几处不走依赖注入的会话，见 [`apps/api` 分册](../../AGENTS.md)），
+不是开发库。第一次要准备，否则报的是一句看不出原因的 sqlalchemy 连接错误：
 
 ```bash
-# 1. 建库
-docker exec fba_mssql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" -C \
-  -Q "IF DB_ID('fba_test') IS NULL CREATE DATABASE fba_test;"
-
-# 2. 建表（从模型生成，和开发库同一套路子）
-cd apps/api && uv run python -c "
-import asyncio, backend.app.admin.model, backend.plugin.config.model, backend.plugin.dict.model
-import backend.plugin.notice.model, backend.plugin.oauth2.model
-from backend.common.model import MappedBase
-from backend.database.db import create_database_async_engine, get_database_url
-async def m():
-    eng = create_database_async_engine(get_database_url(unittest=True))
-    async with eng.begin() as c: await c.run_sync(MappedBase.metadata.create_all)
-    await eng.dispose()
-asyncio.run(m())"
-
-# 3. 灌种子（登录 fixture 要 admin 账号）
-docker cp backend/sql/sqlserver/init_snowflake_test_data.sql fba_mssql:/tmp/seed.sql
-docker exec fba_mssql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" -C -I \
-  -d fba_test -i /tmp/seed.sql
+# 1. 建空库（脚本不建库，CREATE DATABASE 要在别的库上执行）。默认库是 PostgreSQL：
+docker exec fba_postgres psql -U postgres -c 'CREATE DATABASE fba_test'
+# 2. 按模型建表 + 灌主种子和各插件的种子 + stamp 到迁移 head（和 `fba init` 同一套种子）
+pnpm --filter api test:db     # = python -m backend.scripts.reset_test_db，整个 drop 掉重建
 ```
+
+模型改过、库里少列时也是重跑第 2 步 —— 测试库里没有要保的数据。CI 的两个 pytest job 建库也是这个脚本（之后再 `alembic upgrade head`）。
+
+在 worktree 里或要和别的会话隔开时，换一套库名和 Redis 库号，配置靠环境变量覆盖 `.env`（OS 环境变量优先）：
+`DATABASE_SCHEMA=<前缀> REDIS_DATABASE=<空闲的库号> pnpm --filter api test:db`，跑 pytest 时带同样的变量；测试库名是 `<前缀>_test`。
 
 三个坑：
 
-- **`sqlcmd` 灌种子必须加 `-I`**（QUOTED_IDENTIFIER ON）。`sys_user` 上有筛选唯一索引
+- **SQL Server 上自己手工灌种子（不走 `test:db`）要给 `sqlcmd` 加 `-I`**（QUOTED_IDENTIFIER ON）。`sys_user` 上有筛选唯一索引
   （`_EMAIL_UNIQUE`），SQL Server 要求这个选项为 ON 才允许 INSERT，否则报
   `Msg 1934 … SET options have incorrect settings: 'QUOTED_IDENTIFIER'`
 - **`test` 脚本用 `uv run --no-sync`**。裸 `uv run` 每次都会重新 sync 依赖，
@@ -49,15 +38,33 @@ docker exec fba_mssql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" 
 - **`turbo.json` 里 `test` 必须 `cache: false`** —— 测试打真实数据库，
   缓存住「上次通过了」毫无意义
 
+### 本地跑 ruff：用 CI 那个版本，`check` 带 `--no-fix`
+
+ruff 不是项目依赖（只在 pre-commit 的环境和 CI 的 `uvx` 里），`uv run ruff` 在本机跑不起来。照 CI：
+
+```bash
+cd apps/api
+uvx ruff@0.16.4 check --config pyproject.toml --no-fix backend/
+uvx ruff@0.16.4 format --config pyproject.toml --check backend/
+```
+
+🔴 `check` 不带 `--no-fix` 会**直接改文件**（`pyproject.toml` 开着 `fix = true` + `unsafe-fixes`）。
+要格式化就只格式化自己改的文件（`uvx ruff@0.16.4 format <文件>`），整目录跑会把无关文件混进改动。
+`format --check` 是 #499 才进 CI 的：之前格式只靠本地钩子，而钩子只看本次改动的文件，没装钩子的人提交的就一直漂着（当时漂了 1 个文件）。
+Markdown 里的代码块不归 format 管（`[tool.ruff.format] exclude`，理由写在 `pyproject.toml`）。
+
 ### 接口覆盖：跑完整套 pytest 会打印真值
 
 ```
 ===== 接口覆盖 =====
-64/137（47%）—— 按测试真正发出的请求算
+331/333（99%）—— 按测试真正发出的请求算
 没被任何测试请求打到的接口：
-  DELETE /api/v1/logs/login/all
-  ...
+  GET    /api/v1/auth/captcha
+  GET    /api/v1/sys/data-rules/models/{model}/columns
 ```
+
+（2026-12-03，PostgreSQL 私有库全套：2325 passed · 24 skipped · 1 xfailed，14 分钟。这个数是 #499 补完写入 / 删除类和 AI 会话那批之后的；
+最早那版文档写的是 64/137（47%），那时接口只有 137 条。）
 
 机制在 `conftest.py`：包一层 `TestClient.request` 记下每个实际请求，
 收尾拿 FastAPI 自己的路由表匹配。
@@ -68,23 +75,26 @@ docker exec fba_mssql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" 
 |---|---|---|
 | 只认整条路径字面量 | 55% | **漏判** —— 测试常把路径存成常量再拼（`NOTIFICATIONS = '/sys/notifications'`），字面量永远不出现 |
 | 路径每一段都在测试里出现过 | 91% | **误判** —— `sys` / `users` / `permissions` 各自到处都有，碰巧全中就算覆盖 |
-| **真记请求** | **47%** | —— |
+| **真记请求** | **47%**（当时） | —— |
 
 两个错的数字都足够像结论，会被直接引用（我就引用过 55%）。
 
 ⚠️ **报告只在跑整套时出现。** `pytest -k foo` 或指定文件时不打 —— 那时
-「没打到」不等于「没测试」，报出来就是谎报一片空缺。判断用的是
-`config.invocation_params.args`（真实命令行），**不是 `config.args`** ——
-后者被 `pyproject.toml` 的 `testpaths` 填满了那几个目录，拿它判断会把整套也
-误判成局部，于是报告永远不出现（实测：全绿但一个字都不打）。
+「没打到」不等于「没测试」，报出来就是谎报一片空缺。判据在 `tests/utils/coverage_report.py: is_full_run`：
+`config.args_source == TESTPATHS`（命令行没给路径）+ 没有被筛掉的用例（`-k` / `-m` / `--lf` 都落在 `deselected`）+ 没开 `-x` / `--maxfail`。
+
+🔴 **别解析命令行判断「给没给路径」（#499）。** 上一版是「命令行里有不以 `-` 开头的参数就算局部」：
+带取值的选项把值单独写一格时那个值也不以 `-` 开头，`pytest -p no:cacheprovider` 跑全量、全绿，报告一个字不打。
+更早一版看的是 `config.args`，被 `testpaths` 填满，同样永远不打。
+**实测证据**：`tests/test_coverage_report.py` 10 条用 pytester 让 pytest 自己解析真实命令行；换回旧判据，`-p no:cacheprovider` 那两条红。
+改完用 `-p no:cacheprovider` 跑全套，报告照常打出来（上面那段就是）。
 
 ⚠️ 输出用 `pytest_terminal_summary`，**不是 `pytest_sessionfinish`** ——
 后者里的 `print` 会被 pytest 的输出捕获吞掉（同样实测踩过）。
 
-**47% 是个诚实但不好看的数字**：73 条接口从没收到过一个请求（38 GET · 14
-DELETE · 13 PUT · 8 POST）。写入型里最危险的几条已经补了
-（`api_v1/test_admin_writes.py`），剩下的按「改错了会不会静默」排优先级，
-别为了刷数字去覆盖只读接口。
+剩下两条是只读接口，刻意没补：别为了刷数字去覆盖只读接口，新接口按「改错了会不会静默」排优先级。
+#499 补的那批（日志删除 / 清空 · 改角色 · 抄送已读 · Webhook 批量重发 · 立即执行 · 安装插件 · 删执行记录 · AI 会话增删改 · 供应商详情）
+每条都做过变异：把对应的那一行改坏，补的测试当场红。
 
 ### ⚠️ conftest 的 fixture 只对**它所在目录树**可见
 
@@ -448,13 +458,15 @@ datetime 的**偏移丢掉**、按 `+00:00` 存进 `datetimeoffset`。实测：`
 
 ### 有测试的部分 / 没测试的部分
 
-| | 状态 |
+表格原来写着「其余所有模块没有测试 · 前端 E2E 3 条种子用例」，早就不对了。现在的量（2026-12-03 实跑）：
+
+| | 量 |
 |---|---|
-| 文件模块接口（上传 · 去重 · 穿越 · 日期目录 · 列表 · 统计 · 下载 · 附件 · 删除） | `test_file.py` 23 条 |
-| 数据权限（表达式矩阵 · 组合语义 · fail-open · 模板变量 · 覆盖面 · 缓存失效） | `test_data_permission.py` 27 条 / 22 个账号 |
-| `/auth/logout` | 上游留下的 1 条 |
-| **其余所有模块** | **没有测试** |
-| **前端** | Playwright E2E 3 条种子用例（登录 · 部门 CRUD · 多页签保活），见下节 |
+| pytest（`app/*/tests` · `plugin/*/tests` · `tests`） | 2350 条收集：2325 过 · 24 跳过 · 1 xfail；接口覆盖 331/333 |
+| 前端单测（`pnpm test:js`） | `@admin/api` 20 · `@admin/ui` 156 · `@admin/platform` 239 |
+| 前端 E2E（`playwright test --list`） | 297 条 / 64 个文件，逐个 spec 守什么见 [`e2e/tests` 分册](../../../web/e2e/tests/AGENTS.md) |
+
+条数会涨，不用追着改；判断「有没有测试」用上面那份接口覆盖报告，不用读这张表。
 
 > `test_file.py` 里两条标了 🔴 的是**回归测试**，对应两个真出现过的 bug
 > （去重丢文件名 · 列表缺 `download_url`）。做过变异验证：把修复分别打回去，
