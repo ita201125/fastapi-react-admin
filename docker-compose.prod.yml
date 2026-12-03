@@ -233,9 +233,10 @@ services:
       # TLS 建议交给上游 LB / Caddy / 宝塔的反代，这里只出一个明文端口。
       # 宿主机 80 被别的东西占着（宝塔 nginx 就是），在 .env 里写
       # FBA_WEB_PORT=8080，不要改这一行 —— 改了服务器就和仓库分叉了。
-      # 绑定地址单独一个变量 FBA_WEB_BIND（默认 0.0.0.0，和原来一样对外）。前面有反代时推荐写 127.0.0.1，
-      # 只让本机的反代够得着。🔴 不要把地址写进 FBA_WEB_PORT（`127.0.0.1:8080`）：prod.sh 会拒绝（#492）
-      - "${FBA_WEB_BIND:-0.0.0.0}:${FBA_WEB_PORT:-80}:80"
+      # 绑定地址单独一个变量 FBA_WEB_BIND。前面有反代时推荐写 127.0.0.1，只让本机的反代够得着（#492）。
+      # 🔴 没设时**不带地址**，和原来的 "80:80" 一样同时监听 IPv4 + IPv6 —— 写成默认 0.0.0.0 就只剩 IPv4 了。
+      # 旧写法 FBA_WEB_PORT=127.0.0.1:8080 照样渲染成同样的结果（prod.sh 只打弃用警告），两个一起写 prod.sh 会拦
+      - "${FBA_WEB_BIND:+${FBA_WEB_BIND}:}${FBA_WEB_PORT:-80}:80"
     depends_on:
       api:
         condition: service_healthy

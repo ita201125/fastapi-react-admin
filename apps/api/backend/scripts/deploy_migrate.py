@@ -11,19 +11,26 @@
 
 | 状态 | 默认（部署） | `--init` |
 |---|---|---|
-| 有 `alembic_version` | `alembic upgrade head` | 拒绝：库已经初始化过 |
-| 没有 `alembic_version`、一张业务表都没有（空库） | 退出码 2，告诉人跑 `--init` | 建表 + 种子 + 改密 + stamp head |
-| 没有 `alembic_version`、但有业务表 | 退出码 2：不知道它在哪个版本，不替人猜 | 拒绝：`--init` 永远不 drop |
+| 一张业务表都没有（**有没有版本表都算空库**） | 退出 2，指向 `--init` | 建表 + 种子 + 改密 + stamp head |
+| 有业务表、有 `alembic_version` | `alembic upgrade head` | 拒绝：库已经初始化过 |
+| 有业务表、没有 `alembic_version` | 退出 2，不替人猜版本（没有 admin 行 = init 半途而废） | 拒绝：永远不 drop |
+
+🔴 **「空」按业务表算，不按 `alembic_version` 算**（#502 评审）。照旧文档在空库上跑过一次 `alembic upgrade head` 的库，
+`transaction_per_migration` 让前两条（空基线 + 全程容错的注释同步）已经提交，库里**只有** `alembic_version`
+（停在 `c0000000comments`）。按版本表判就是「已初始化」：升级照旧 `NoSuchTableError`，`--init` 又拒绝 —— 两头都走不通。
+`--init` 最后 stamp head 会覆盖那行旧版本号。
 
 🔴 **`--init` 只在空库上跑、永远不 `drop_all`**。它和 `fba init` 共用 `cli.initialize_database`，
 差别只在这一条：部署机上连错库（指到了一个有数据的库）时，宁可拒绝，也不能把它清掉。
 
-管理员密码：环境变量 `FBA_INIT_ADMIN_PASSWORD`，没有就在终端里问（`docker compose run` 默认带 TTY）；
-两者都没有时**在碰库之前**就退出 —— MySQL 的 DDL 不进事务，建了一半的表回滚不掉。
+管理员密码：环境变量 `FBA_INIT_ADMIN_PASSWORD`，没有就在终端里问（`docker compose run` 默认带 TTY）。
+🔴 **问密码在读完库状态之后、建表之前**，问完（两次确认）再往下走 —— MySQL 的 DDL 不进事务，
+原来 `fba init` 的交互是建表灌种子之后才问，那时 Ctrl-C 会留下「有业务表、没有 `alembic_version`」的半成品库。
 """
 
 import argparse
 import asyncio
+import getpass
 import os
 import subprocess
 import sys
@@ -50,20 +57,28 @@ _INIT_HINT = (
 
 def classify(table_names: set[str]) -> State:
     """按库里现有的表判断它处在哪种状态（纯函数，测试直接喂表名）"""
+    if not table_names & set(MappedBase.metadata.tables):
+        return 'empty'
     if 'alembic_version' in table_names:
         return 'versioned'
-    if table_names & set(MappedBase.metadata.tables):
-        return 'unversioned'
-    return 'empty'
+    return 'unversioned'
 
 
-async def read_state() -> State:
+async def read_state() -> tuple[State, bool]:
+    """返回（状态，有没有 admin 行）。admin 行只在 unversioned 时用来区分「init 中途失败」"""
+    from sqlalchemy import text
+
     from backend.database.db import async_engine
 
+    has_admin = False
     async with async_engine.connect() as conn:
         names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
+        state = classify(names)
+        if state == 'unversioned' and 'sys_user' in names:
+            count = await conn.scalar(text("SELECT COUNT(*) FROM sys_user WHERE username = 'admin'"))
+            has_admin = bool(count)
     await async_engine.dispose()
-    return classify(names)
+    return state, has_admin
 
 
 def upgrade_head() -> int:
@@ -71,8 +86,24 @@ def upgrade_head() -> int:
     return subprocess.call([sys.executable, '-m', 'alembic', 'upgrade', 'head'], cwd=BASE_PATH)
 
 
-def _admin_password_available() -> bool:
-    return bool(os.environ.get('FBA_INIT_ADMIN_PASSWORD', '').strip()) or sys.stdin.isatty()
+def obtain_admin_password() -> str | None:
+    """环境变量优先；否则有终端就问两遍；都没有返回 None。**必须在碰库之前调**（见模块说明）"""
+    from backend.core.conf import settings
+
+    env_password = os.environ.get('FBA_INIT_ADMIN_PASSWORD', '').strip()
+    if env_password:
+        return env_password
+    if not sys.stdin.isatty():
+        return None
+    print('种子数据里的管理员密码是 123456，现在先设一个新的（建表之前问，问完才动库）', file=sys.stderr)
+    while True:
+        password = getpass.getpass('设置 admin 的新密码：').strip()
+        if len(password) < settings.USER_PASSWORD_MIN_LENGTH:
+            print(f'至少 {settings.USER_PASSWORD_MIN_LENGTH} 位，重来', file=sys.stderr)
+            continue
+        if password == getpass.getpass('再输一次确认：').strip():
+            return password
+        print('两次输入不一致，重来', file=sys.stderr)
 
 
 async def first_install() -> None:
@@ -100,17 +131,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    state = asyncio.run(read_state())
+    state, has_admin = asyncio.run(read_state())
 
     if not args.init:
         if state == 'versioned':
             return upgrade_head()
         if state == 'empty':
-            print(f'✗ 数据库里一张表都没有：这是一个新库，迁移不能在空库上跑。\n{_INIT_HINT}', file=sys.stderr)
+            print(f'✗ 数据库里一张业务表都没有：这是一个新库，迁移不能在空库上跑。\n{_INIT_HINT}', file=sys.stderr)
+        elif not has_admin:
+            print(
+                '✗ 数据库里有业务表，但没有 alembic_version，也没有 admin 账号：像是 init 中途失败留下的半成品。\n'
+                '  确认里面没有要留的数据后，删掉这些表（或整个库重建），再跑一次 bash prod.sh init。',
+                file=sys.stderr,
+            )
         else:
             print(
                 '✗ 数据库里有业务表，但没有 alembic_version：不知道它在哪个版本，不替你猜。\n'
-                '  确认它对应哪个版本后 `alembic stamp <修订号>`，再部署（见 backend/alembic 分册「已有环境」）。',
+                '  确认它对应哪个版本后 `alembic stamp <修订号>`，再部署（见 backend/alembic 分册「已有环境」）。\n'
+                '  如果这是刚跑过 init、卡在最后一步的新库，`alembic stamp head` 即可。',
                 file=sys.stderr,
             )
         return EXIT_NEEDS_INIT
@@ -122,12 +160,19 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    if not _admin_password_available():
+    try:
+        password = obtain_admin_password()
+    except KeyboardInterrupt:
+        print('\n已取消，库没有动过', file=sys.stderr)
+        return 130
+    if password is None:
         print(
             "✗ 没有管理员密码：设 FBA_INIT_ADMIN_PASSWORD='<强口令>'，或者在有终端的地方跑（会提示输入）。",
             file=sys.stderr,
         )
         return 1
+    # 交给 cli._set_admin_password：它先读这个环境变量，后面就不会再在建表之后问一遍
+    os.environ['FBA_INIT_ADMIN_PASSWORD'] = password
     try:
         asyncio.run(first_install())
     except cappa.Exit as e:

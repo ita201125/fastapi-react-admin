@@ -75,8 +75,8 @@ bash prod.sh up
 `.env` 里这几行的含义、以及为什么不能直接去改 compose，见
 [`deploy/AGENTS.md`](./AGENTS.md)。TLS 交给上游 LB / Caddy / 宝塔反代，
 这份编排只出一个明文端口。**反代在同一台机器上时写 `FBA_WEB_BIND=127.0.0.1`**，
-让这个明文端口只给本机的反代用；前面没有反代、要直接对外就去掉这一行（默认 `0.0.0.0`）。
-地址别写进 `FBA_WEB_PORT`（`127.0.0.1:8080`），`prod.sh` 会拒绝。
+让这个明文端口只给本机的反代用；前面没有反代、要直接对外就去掉这一行（不设时和原来一样，IPv4 / IPv6 的全部地址都听）。
+地址写进 `FBA_WEB_PORT` 的旧写法（`127.0.0.1:8080`）照样能用，但 `prod.sh` 会提示改成两行，下个 minor 版本起不再支持。
 
 漏了 `init` 的话，`up` 里的 migrate 容器退出码 2，日志里是「数据库里一张表都没有……先跑 `bash prod.sh init`」——
 迁移链只管增量，不能在空库上建出整套表（[`alembic` 分册](../apps/api/backend/alembic/AGENTS.md)）。

@@ -422,3 +422,5 @@ SAVEPOINT、其余走 suppress、离线 `--sql` 模式直接放行（那时 bind
 换新代码起 dev 服务（uvicorn，`/health/ready` 200）：日志里那条 ERROR、`sys_notification_audience` 不存在，随后 `upgrade head` 跑了 17 条、到 head。
 `backend/tests/test_schema_bootstrap.py`：测试库事务里改版本号 / 删版本表判三种状态（改完回滚），外加启动接线三条；把判定改成「总是 create_all」→ 2 条红。
 ⚠️ 已经卡住的开发库（被抢建的表还在）不会自己好：确认那几张表是空的、`DROP` 掉，再 `pnpm db:upgrade`。
+⚠️ **库里记的版本本地脚本里没有**（另一个分支升过）时单独判成 `unknown`，日志说「库比代码新：切回那个分支，或在那边 `downgrade`」——
+第一版一律说「落后、先 `db:upgrade`」，方向是反的（#502 评审）。**实测证据**：测试库事务里把版本号改成不存在的值 → `unknown`；去掉这一支 → 那条测试红。

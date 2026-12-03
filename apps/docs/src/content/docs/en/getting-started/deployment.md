@@ -46,7 +46,7 @@ FBA_INIT_ADMIN_PASSWORD='<strong password>' bash prod.sh init
 bash prod.sh up
 ```
 
-`FBA_WEB_BIND=127.0.0.1` keeps the web port reachable from the host only, with a reverse proxy on the same machine (nginx, Caddy) facing the internet. Drop the line if nothing sits in front and the port must be public (the default is `0.0.0.0`). Don't put the address into `FBA_WEB_PORT` (as in `127.0.0.1:8080`) — `prod.sh` refuses it.
+`FBA_WEB_BIND=127.0.0.1` keeps the web port reachable from the host only, with a reverse proxy on the same machine (nginx, Caddy) facing the internet. Drop the line if nothing sits in front and the port must be public (unset, it listens on every IPv4 and IPv6 address). The older form with the address inside `FBA_WEB_PORT` (as in `127.0.0.1:8080`) still works; `prod.sh` asks you to split it, and the next minor release drops it.
 
 `prod.sh init` only runs on an empty database: if any table exists it refuses and deletes nothing. If you skip it, the migration step of `prod.sh up` stops and tells you to run it first — migrations only apply changes on top of an existing schema and can't build the whole schema from nothing.
 

@@ -48,6 +48,11 @@ def test_dev_reports_a_database_behind_the_code_instead_of_creating_tables() -> 
     assert _on_test_db("UPDATE alembic_version SET version_num = 'b0000000baseline'") == 'behind'
 
 
+def test_dev_reports_a_database_newer_than_the_code_as_unknown() -> None:
+    """库里的版本本地脚本里没有（别的分支升过）：不能说「落后、先升级」，方向是反的（#502 评审）"""
+    assert _on_test_db("UPDATE alembic_version SET version_num = 'zz_from_another_branch'") == 'unknown'
+
+
 @pytest.mark.skipif(settings.DATABASE_TYPE == 'mysql', reason='MySQL 的 DDL 会隐式提交，回滚不掉')
 def test_dev_still_creates_tables_on_a_database_without_alembic_version() -> None:
     assert _on_test_db('DROP TABLE alembic_version') == 'create_all'
@@ -55,7 +60,7 @@ def test_dev_still_creates_tables_on_a_database_without_alembic_version() -> Non
 
 @pytest.mark.parametrize(
     ('action', 'creates', 'logs_error'),
-    [('create_all', True, False), ('up_to_date', False, False), ('behind', False, True)],
+    [('create_all', True, False), ('up_to_date', False, False), ('behind', False, True), ('unknown', False, True)],
 )
 def test_dev_startup_wiring(
     monkeypatch: pytest.MonkeyPatch,
@@ -89,8 +94,11 @@ def test_dev_startup_wiring(
     asyncio.run(registrar._prepare_dev_database())
     assert (calls == ['create_all']) is creates
     assert bool(errors) is logs_error
-    if logs_error:
+    if action == 'behind':
         assert 'pnpm db:upgrade' in errors[0]
+    if action == 'unknown':
+        assert '比代码新' in errors[0]
+        assert 'db:upgrade' not in errors[0]
 
 
 # ── 生产 migrate 容器 ──────────────────────────────────────────────────────
@@ -100,8 +108,11 @@ def test_classify() -> None:
     assert deploy_migrate.classify(set()) == 'empty'
     assert deploy_migrate.classify({'some_unrelated_table'}) == 'empty'
     assert deploy_migrate.classify({'alembic_version', 'sys_user'}) == 'versioned'
-    assert deploy_migrate.classify({'alembic_version'}) == 'versioned'
     assert deploy_migrate.classify({'sys_user', 'sys_role'}) == 'unversioned'
+    # 🔴 照旧文档在空库上跑过一次 upgrade 的库：前两条迁移已提交，只剩一张版本表（停在 c0000000comments）。
+    # 它仍然是空库 —— 原来判成 versioned：升级照旧 NoSuchTableError，--init 又拒绝（#502 评审）
+    assert deploy_migrate.classify({'alembic_version'}) == 'empty'
+    assert deploy_migrate.classify({'alembic_version', 'some_unrelated_table'}) == 'empty'
 
 
 @pytest.fixture
@@ -109,9 +120,9 @@ def plan(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """把真正碰库的三件事换成记录：读状态 / 升级 / 首次安装"""
     done: list[str] = []
 
-    def use_state(state: str) -> None:
-        async def read_state() -> str:  # ruff:ignore[unused-async] —— 替身要能被 await
-            return state
+    def use_state(state: str, *, has_admin: bool = False) -> None:
+        async def read_state() -> tuple[str, bool]:  # ruff:ignore[unused-async] —— 替身要能被 await
+            return state, has_admin
 
         monkeypatch.setattr(deploy_migrate, 'read_state', read_state)
 
@@ -148,6 +159,21 @@ def test_deploy_refuses_to_migrate_a_database_it_cannot_place(
         assert 'prod.sh init' in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(('has_admin', 'says'), [(False, 'init 中途失败'), (True, 'alembic stamp')])
+def test_unversioned_hint_tells_a_half_finished_init_apart(
+    plan: list[str],
+    has_admin: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    says: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """有业务表、没版本表：没有 admin 行是 init 半途而废（该清表重跑），有 admin 行才是「不知道在哪个版本」"""
+    deploy_migrate.use_state('unversioned', has_admin=has_admin)
+    assert deploy_migrate.main([]) == deploy_migrate.EXIT_NEEDS_INIT
+    err = capsys.readouterr().err
+    assert says in err
+    assert plan == []
+
+
 @pytest.mark.parametrize('state', ['versioned', 'unversioned'])
 def test_init_never_touches_a_database_that_has_tables(
     plan: list[str], state: str, monkeypatch: pytest.MonkeyPatch
@@ -171,6 +197,39 @@ def test_init_runs_on_an_empty_database(plan: list[str], monkeypatch: pytest.Mon
     deploy_migrate.use_state('empty')
     assert deploy_migrate.main(['--init']) == 0
     assert plan == ['init']
+
+
+def test_init_asks_for_the_password_before_touching_the_database(
+    plan: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """🔴 交互式输入要在建表之前问完（两次确认）：MySQL 的 DDL 回滚不掉，建表之后才问时 Ctrl-C 会留下半成品库"""
+    answers = iter(['short', 'Long-enough#1', 'typo-in-second', 'Long-enough#2', 'Long-enough#2'])
+
+    def fake_getpass(prompt: str) -> str:
+        plan.append('ask')
+        return next(answers)
+
+    monkeypatch.setattr('sys.stdin.isatty', lambda: True)
+    monkeypatch.setattr(deploy_migrate.getpass, 'getpass', fake_getpass)
+    monkeypatch.setattr(deploy_migrate.os, 'environ', {})
+    deploy_migrate.use_state('empty')
+    assert deploy_migrate.main(['--init']) == 0
+    # 太短 → 重来；两次不一致 → 重来；一致 → 才开始建表
+    assert plan == ['ask'] * 5 + ['init']
+    assert deploy_migrate.os.environ['FBA_INIT_ADMIN_PASSWORD'] == 'Long-enough#2'
+
+
+def test_ctrl_c_at_the_password_prompt_leaves_the_database_untouched(
+    plan: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(prompt: str) -> str:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr('sys.stdin.isatty', lambda: True)
+    monkeypatch.setattr(deploy_migrate.getpass, 'getpass', interrupted)
+    deploy_migrate.use_state('empty')
+    assert deploy_migrate.main(['--init']) == 130
+    assert plan == []
 
 
 def test_first_install_never_drops() -> None:

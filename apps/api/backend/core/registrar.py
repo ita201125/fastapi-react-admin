@@ -119,7 +119,7 @@ async def _verify_production_database() -> None:
         raise RuntimeError(f'\n\n🔴 ENVIRONMENT=prod，数据库检查未通过，拒绝启动：\n{lines}\n')
 
 
-async def dev_schema_action(conn: AsyncConnection) -> Literal['create_all', 'up_to_date', 'behind']:
+async def dev_schema_action(conn: AsyncConnection) -> Literal['create_all', 'up_to_date', 'behind', 'unknown']:
     """开发环境启动时该不该 `create_all`（#492）
 
     🔴 **库里已经有 `alembic_version` 就不再 `create_all`。** `git pull` 之后只要 `pnpm dev` 先起来，
@@ -128,6 +128,9 @@ async def dev_schema_action(conn: AsyncConnection) -> Literal['create_all', 'up_
     看不出和「先起了服务」有关。表从此只由迁移建；落后了就打一条醒目的日志，让人先 `pnpm db:upgrade`。
 
     没有 `alembic_version` 的库（刚 `CREATE DATABASE` 的空库）照旧 `create_all`，保留「起来就有表」的便利。
+
+    `unknown`：库里记的版本本地迁移脚本里没有 —— 别的分支把它升过去了，库比代码**新**。这时说「落后、先升级」
+    方向是反的（升级会报找不到 revision），要切回那个分支，或用新代码 downgrade（#502 评审）。
     """
     from alembic.script import ScriptDirectory
     from sqlalchemy import inspect
@@ -139,8 +142,11 @@ async def dev_schema_action(conn: AsyncConnection) -> Literal['create_all', 'up_
     stamped = {row[0] for row in await conn.execute(text('SELECT version_num FROM alembic_version'))}
     config = AlembicConfig(str(BASE_PATH / 'alembic.ini'))
     config.set_main_option('script_location', str(BASE_PATH / 'alembic'))
-    heads = set(ScriptDirectory.from_config(config).get_heads())
-    return 'up_to_date' if stamped == heads else 'behind'
+    script = ScriptDirectory.from_config(config)
+    known = {rev.revision for rev in script.walk_revisions()}
+    if stamped - known:
+        return 'unknown'
+    return 'up_to_date' if stamped == set(script.get_heads()) else 'behind'
 
 
 async def _prepare_dev_database() -> None:
@@ -152,6 +158,11 @@ async def _prepare_dev_database() -> None:
         log.error(
             '🔴 数据库迁移落后于代码 —— 先跑 `pnpm db:upgrade`。'
             '开发环境在已有 alembic_version 的库上不再自动建表（会让迁移撞「表已存在」，#492）'
+        )
+    elif action == 'unknown':
+        log.error(
+            '🔴 数据库的迁移版本比代码新（本地迁移脚本里找不到库里记的那个版本，像是另一个分支升过）—— '
+            '切回升级它的那个分支，或在那个分支上 `alembic downgrade` 到这里有的版本'
         )
 
 

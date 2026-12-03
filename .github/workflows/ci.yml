@@ -547,6 +547,11 @@ jobs:
           code=0; uv run --no-sync python -m backend.scripts.deploy_migrate || code=$?
           test "$code" = 2
           test "$(q "select count(*) from information_schema.tables where table_schema='public'")" = 0
+          # 照旧文档在空库上跑过一次 upgrade 的库（#502 评审）：前两条迁移已提交、只剩一张版本表。它仍是空库
+          (cd backend && uv run --no-sync alembic upgrade c0000000comments)
+          test "$(q "select version_num from alembic_version")" = c0000000comments
+          code=0; uv run --no-sync python -m backend.scripts.deploy_migrate || code=$?
+          test "$code" = 2
           FBA_INIT_ADMIN_PASSWORD='Ci-deploy-only#2026' uv run --no-sync python -m backend.scripts.deploy_migrate --init </dev/null
           uv run --no-sync python -m backend.scripts.deploy_migrate
           test "$(q "select status from sys_user where username='admin'")" = 1

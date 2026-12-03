@@ -28,8 +28,8 @@
 #
 # 可调项（环境变量，或写进 compose 文件同级的 .env）：
 #   FBA_ENV_FILE     .env.server 的位置，相对 compose 文件。默认仓库里的那个深路径
-#   FBA_WEB_PORT     web 容器映射到宿主机的端口，默认 80（compose 里读）。只写端口号
-#   FBA_WEB_BIND     web 端口绑在宿主机哪个地址上，默认 0.0.0.0；前面有反代时推荐 127.0.0.1
+#   FBA_WEB_PORT     web 容器映射到宿主机的端口，默认 80（compose 里读）。只写端口号（旧写法「地址:端口」只警告）
+#   FBA_WEB_BIND     web 端口绑在宿主机哪个地址上；不设 = 全部地址（IPv4 + IPv6）。前面有反代时推荐 127.0.0.1
 #   FBA_PULL_MIRROR  GHCR 加速器域名，如 ghcr.nju.edu.cn。国内机器基本必填
 #   IMAGE_OWNER      镜像属主，默认 yile2020
 #   TAG              镜像标签，默认 latest；回滚时设成 sha-<短 SHA>
@@ -159,26 +159,50 @@ check_env_owner() {
 }
 
 # 🔴 端口和绑定地址分两个变量（#492）。原来要只绑回环就得写 `FBA_WEB_PORT=127.0.0.1:8080`，compose 照收，
-# 但下面探活拼成 `http://127.0.0.1:127.0.0.1:8080`，curl 退出码 3，等满 60 秒报「部署失败」—— 容器其实是好的。
-# 现在 compose 是 `${FBA_WEB_BIND}:${FBA_WEB_PORT}:80`，再写成旧形状会拼出三段地址，所以这里直接拦下并说怎么改
+# 但探活拼成 `http://127.0.0.1:127.0.0.1:8080`，curl 退出码 3，等满 60 秒报「部署失败」—— 容器其实是好的。
+# 现在推荐 `FBA_WEB_BIND` + 纯端口；旧写法照样能用（compose 是 `${FBA_WEB_BIND:+${FBA_WEB_BIND}:}${FBA_WEB_PORT}`，
+# 渲染结果和原来一样），只打弃用警告 —— 配置键新旧并存一个 minor（根 CLAUDE.md「1.0 起的兼容约定」）。
+# 两种一起写会拼出三段地址，那种直接拦
 check_web_port() {
-  local port
+  local port bind
   port=$(setting FBA_WEB_PORT 80)
+  bind=$(setting FBA_WEB_BIND "")
   case $port in
-    '' | *[!0-9]*)
-      fail "FBA_WEB_PORT=$port 不是一个端口号" \
-        "绑定地址单独写进 FBA_WEB_BIND，比如：" \
-        "  FBA_WEB_BIND=127.0.0.1" \
-        "  FBA_WEB_PORT=8080"
+    '' | *[!0-9]*) ;;
+    *) return 0 ;;
+  esac
+  case $port in
+    *:*)
+      case ${port##*:} in
+        '' | *[!0-9]*) ;;
+        *)
+          [ -z "$bind" ] || fail "FBA_WEB_PORT=$port 里已经带了地址，又设了 FBA_WEB_BIND=$bind —— 两个只能用一个" \
+            "推荐：FBA_WEB_BIND=${port%:*} + FBA_WEB_PORT=${port##*:}"
+          warn "FBA_WEB_PORT=$port 把地址写进了端口，这个写法下个 minor 版本起不再支持" \
+            "改成两行：FBA_WEB_BIND=${port%:*} 和 FBA_WEB_PORT=${port##*:}"
+          return 0
+          ;;
+      esac
       ;;
   esac
+  fail "FBA_WEB_PORT=$port 不是一个端口号" \
+    "绑定地址单独写进 FBA_WEB_BIND，比如：" \
+    "  FBA_WEB_BIND=127.0.0.1" \
+    "  FBA_WEB_PORT=8080"
 }
 
-# 探活地址：绑在全部地址上（默认）就走回环；绑在某个具体地址上就只能走那个地址
+# 探活地址：绑在全部地址上（默认）就走回环；绑在某个具体地址上就只能走那个地址。
+# 旧写法（地址写在 FBA_WEB_PORT 里）自己拆出地址和端口
 web_probe_base() {
   local bind port
   bind=$(setting FBA_WEB_BIND 0.0.0.0)
   port=$(setting FBA_WEB_PORT 80)
+  case $port in
+    *:*)
+      bind=${port%:*}
+      port=${port##*:}
+      ;;
+  esac
   case $bind in
     '' | 0.0.0.0 | '::' | '[::]') bind=127.0.0.1 ;;
     *:*) case $bind in \[*) ;; *) bind="[$bind]" ;; esac ;;
@@ -463,6 +487,19 @@ build_commit() {
   printf '%s\n' "$sha"
 }
 
+cmd_up() {
+  check_web_port
+  check_image_names
+  # 🔴 migrate 失败时 compose 只打一句「migrate didn't complete successfully: exit 2」，
+  # 看不到它自己说的原因（空库 → 先跑 init）。失败就把 migrate 的最后几行日志带出来
+  if ! dc up -d; then
+    dc logs --no-log-prefix --tail 30 migrate >&2 || true
+    fail "启动失败。上面附了 migrate 的最后输出（迁移没过时原因在那里；空库首次安装先跑 bash prod.sh init）" \
+      "看全部日志：bash prod.sh logs"
+  fi
+  probe_after_up
+}
+
 # ── 分发 ─────────────────────────────────────────────────────────────────
 require_docker
 info "compose: $compose"
@@ -499,10 +536,7 @@ case $command in
   up)
     check_env_file
     check_env_owner
-    check_web_port
-    check_image_names
-    dc up -d
-    probe_after_up
+    cmd_up
     ;;
   down) dc down ;;
   logs) dc logs -f --tail=200 ;;
