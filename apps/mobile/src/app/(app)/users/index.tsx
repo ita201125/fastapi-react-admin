@@ -24,7 +24,7 @@ type StatusFilter = 'all' | 'on' | 'off'
 /**
  * 用户列表 —— **移动端「分页列表」的范式样板**。
  *
- * 通知那一屏是 `size: 50` 一次拉完 + `ScrollView` + `map()`，那个形状在
+ * 通知那一屏原来是 `size: 50` 一次拉完 + `ScrollView` + `map()`（#496 已改），那个形状在
  * 几十条以内看不出问题，上千条就废了。这一屏是要被抄的那一份：
  * `useInfiniteQuery` + `FlatList` + 防抖搜索 + 五个状态。
  *

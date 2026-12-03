@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -67,4 +67,32 @@ test("清单：apk 写文件名（App 按清单目录解析），带大小和 sh
     sha256: createHash("sha256").update("fake apk").digest("hex"),
   })
   assert.match(manifest("1.3.0", apk).sha256, /^[0-9a-f]{64}$/)
+})
+
+// #496：入口判断原来是 `import.meta.url === \`file://${argv[1]}\``，路径里有空格 / 中文 / 符号链接时对不上，
+// 整段不执行、退出码 0、零输出 —— 发版那一步不写 app.json、清单是空文件，job 照样绿
+test("放在带空格和中文的目录、经符号链接调用时照样执行", (t) => {
+  const dir = path.join(tmp(t), "发版 脚本 dir")
+  mkdirSync(dir)
+  const copied = path.join(dir, "mobile-version.mjs")
+  copyFileSync(script, copied)
+  const linked = path.join(dir, "via link.mjs")
+  symlinkSync(copied, linked)
+  for (const entry of [copied, linked]) {
+    const bad = spawnSync(process.execPath, [entry, "latest", path.join(dir, "app.json")], { encoding: "utf8" })
+    assert.equal(bad.status, 1, `${entry}: ${bad.stderr}`)
+    assert.match(bad.stderr, /::error::/)
+
+    const file = path.join(dir, "app.json")
+    writeFileSync(file, JSON.stringify({ expo: { version: "0.0.0-dev" } }))
+    const ok = spawnSync(process.execPath, [entry, "1.4.2", file], { encoding: "utf8" })
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.equal(JSON.parse(readFileSync(file, "utf8")).expo.version, "1.4.2")
+
+    const apk = path.join(dir, "admin mobile.apk")
+    writeFileSync(apk, "fake apk")
+    const m = spawnSync(process.execPath, [entry, "--manifest", "1.4.2", apk], { encoding: "utf8" })
+    assert.equal(m.status, 0, m.stderr)
+    assert.equal(JSON.parse(m.stdout).apk, "admin mobile.apk")
+  }
 })

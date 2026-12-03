@@ -245,3 +245,21 @@ localhostForwarding」，只有这台 Windows 自己够得着。
 **实测证据**（2026-12-01）：`tests/app-update.test.mjs` / `server-switch.test.mjs` 新增 3 条，把 `pinToVersion` 换成原样返回、`blockedAsCleartext` 恒 false，三条都红；
 移动端 31 条全绿。**没实测**：真机装正式包连 http 地址、真跑一次 release.yml（fork 失败那一支、https 校验）—— workflow 改动只过了 `pnpm test:ci`。
 
+
+## 🔴 `mobile-version.mjs` 的入口判断：路径里有空格 / 中文 / 符号链接时整段不执行（#496）
+
+**症状**：把仓库放在带空格的目录（或自托管 runner 的工作目录带空格 / 中文、经符号链接调用）下跑
+`node scripts/mobile-version.mjs latest apps/mobile/app.json`：**退出码 0、零输出**（正常目录下是 `::error::` + 退出码 1）。
+发版那一步于是不写 `app.json`（停在 `0.0.0-dev`，正式包永不自动检查更新），`--manifest > latest-android.json` 产出空文件，job 照样绿。
+GitHub 托管 runner 路径没有空格，CI 上撞不到。
+
+**根因**：入口判断是 `import.meta.url === \`file://${process.argv[1]}\``。`import.meta.url` 是百分号编码过的
+（空格 → `%20`）、符号链接已解析成真实路径、Windows 上是 `file:///C:/…`，`argv[1]` 三样都不是 —— 对不上就当成「被 import 了」，什么都不做。
+
+**修法**：`import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href`（`isMain()`）。
+新写「既能 import 又能直接跑」的 `.mjs` 照这个写，别拼 `file://` 字符串。
+
+**实测证据**（2026-12-03）：把旧脚本和新脚本拷进 scratchpad 下的「实测 带空格 dir」目录直接跑 —— 旧脚本传 `latest` 退出码 0 无输出、
+传 `1.2.3` 退出码 0 而 `app.json` 仍是 `0.0.0-dev`、`--manifest` 输出 0 字节；新脚本分别是 `::error::版本号格式不对` + 1、写进 `1.2.3`（versionCode 1002003）、
+输出完整清单。`scripts/tests/mobile-version.test.mjs` 新增 1 条（带空格和中文的目录 + 符号链接，三种调用），换回旧入口判断当场红。
+**没实测**：Windows 上跑（`file:///C:/…` 那一支只是按 `pathToFileURL` 的行为推断）。

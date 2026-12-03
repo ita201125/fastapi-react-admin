@@ -103,6 +103,17 @@ interface Envelope<T> {
   data?: T
 }
 
+/**
+ * 读响应体；不是 JSON（网关回的 502 HTML、地址填成了别的站）就当成空信封，
+ * 交给 `checked()` / `unwrap()` 报「请求失败（HTTP 502）」。
+ * 直接 `res.json()` 的话，登录页上显示的是 `Unexpected token '<' … is not valid JSON` ——
+ * 看着像客户端坏了，而真正的原因（HTTP 状态）被吞掉了（同 #392 那类误导性报错）。
+ */
+async function readJson(res: Response): Promise<Envelope<unknown>> {
+  const body: unknown = await res.json().catch(() => null)
+  return body && typeof body === "object" ? (body as Envelope<unknown>) : {}
+}
+
 interface RawTokens {
   access_token: string
   access_token_expire_time: string
@@ -110,7 +121,7 @@ interface RawTokens {
 }
 
 async function unwrap(res: Response): Promise<RawTokens> {
-  const body = (await res.json()) as Envelope<RawTokens> & Partial<RawTokens>
+  const body = (await readJson(res)) as Envelope<RawTokens> & Partial<RawTokens>
   // 后端统一包了 {code, msg, data}；但直接返回裸对象的路径也兼容一下
   const data = body.data ?? (body as unknown as RawTokens)
   if (!res.ok || !data?.access_token) {
@@ -155,7 +166,7 @@ async function postFirstStep(path: string, input: object): Promise<AuthLoginOutc
     // 会话策略按端分（#138）。渲染层不知道自己跑在桌面端里，由主进程补上
     body: JSON.stringify({ ...input, client: "desktop" }),
   })
-  const body = (await res.json()) as Envelope<RawTokens | RawChallenge>
+  const body = (await readJson(res)) as Envelope<RawTokens | RawChallenge>
   const data = body.data
   if (res.ok && data && "mfa_required" in data && data.mfa_required) {
     return { kind: "mfa", mfaToken: data.mfa_token, mfaSetup: data.mfa_setup }
@@ -166,14 +177,14 @@ async function postFirstStep(path: string, input: object): Promise<AuthLoginOutc
 /** 二次验证第二步：动态码 / 恢复码 */
 export async function mfaVerify(input: AuthMfaInput): Promise<AuthTokens> {
   const res = await postJson(ENDPOINTS.mfaVerify, { mfa_token: input.mfaToken, otp: input.otp })
-  const body = (await res.json()) as Envelope<RawTokens>
+  const body = (await readJson(res)) as Envelope<RawTokens>
   return keepCookie(res, checked(res, body))
 }
 
 /** 被强制、还没绑：输对一次动态码 = 绑定 + 登录。恢复码只在这一次返回，原样递给渲染层显示 */
 export async function mfaEnroll(input: AuthMfaInput): Promise<{ tokens: AuthTokens; recoveryCodes: string[] }> {
   const res = await postJson(ENDPOINTS.mfaEnroll, { mfa_token: input.mfaToken, otp: input.otp })
-  const body = (await res.json()) as Envelope<RawTokens & { recovery_codes: string[] }>
+  const body = (await readJson(res)) as Envelope<RawTokens & { recovery_codes: string[] }>
   const raw = checked(res, body) as RawTokens & { recovery_codes: string[] }
   return { tokens: keepCookie(res, raw), recoveryCodes: raw.recovery_codes }
 }

@@ -441,9 +441,13 @@ export function useDraft(code: string, enabled: boolean) {
     enabled,
     staleTime: Infinity,
     gcTime: 0,
-    queryFn: async () =>
-      (await api.GET('/api/v1/sys/workflow/drafts/{code}', { params: { path: { code } } })) as Draft | null,
+    queryFn: () => fetchDraft(code),
   })
+}
+
+/** 直接取一次草稿（不走缓存）：回前台 / 提交被拦 / 自动保存前，拿服务端**现在**的 `ai_filled` 对一下（`lib/ai-marks.ts`） */
+export async function fetchDraft(code: string): Promise<Draft | null> {
+  return (await api.GET('/api/v1/sys/workflow/drafts/{code}', { params: { path: { code } } })) as Draft | null
 }
 
 /** 草稿列表（「发起审批」那一屏的「草稿」标记）。只刷列表本身，别连带把正在填的那份草稿重取 */
@@ -451,8 +455,15 @@ export function invalidateDraftList(qc: ReturnType<typeof useQueryClient>) {
   return qc.invalidateQueries({ queryKey: startKeys.drafts, exact: true })
 }
 
-export function saveDraft(code: string, form: FormData): Promise<unknown> {
-  return api.PUT('/api/v1/sys/workflow/drafts/{code}', { params: { path: { code } }, body: { form, ai_filled: [] } })
+/**
+ * 🔴 `aiFilled` 要原样回传（`lib/ai-marks.ts`）：写死 `[]` 的话手机上改一个字，网页端 AI 帮填留下的
+ * 「请核对」标记就被自动保存清空了（#496）
+ */
+export function saveDraft(code: string, form: FormData, aiFilled: readonly string[]): Promise<unknown> {
+  return api.PUT('/api/v1/sys/workflow/drafts/{code}', {
+    params: { path: { code } },
+    body: { form, ai_filled: [...aiFilled] },
+  })
 }
 
 export function removeDraft(code: string): Promise<unknown> {
