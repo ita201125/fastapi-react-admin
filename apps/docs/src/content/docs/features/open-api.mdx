@@ -7,6 +7,10 @@ sidebar:
 
 import shot from '../../../../../../docs/screenshots/open-app.png'
 import ProductShot from '../../../components/ProductShot.astro'
+import Figure from '../../../components/Figure.astro'
+import singleFlight1 from '../../../assets/figures/single-flight-1-overlap.png'
+import singleFlight2 from '../../../assets/figures/single-flight-3-order.png'
+import singleFlight3 from '../../../assets/figures/single-flight-4-flow.png'
 import DiagramFlow from '../../../components/DiagramFlow.astro'
 import { flows } from '../../../data/flows'
 
@@ -207,6 +211,12 @@ nonce 存活时间是窗口的两倍，所以窗口内的重放一定撞上 nonc
 - **端点公平**：先取端点连续失败次数为 0 的投递，再取其余；同一批里按端点轮流发，同一个端点在本轮失败 2 次就跳过到下一轮。
 - **单飞锁**：每轮投递要先拿到 Redis 里的一把锁，拿不到说明另一轮正在跑。拿不到锁的那次先登记「要补跑」再去抢锁，正在跑的那一轮放锁后看到登记就再跑一轮（最多补 3 轮），所以「提交后立刻投递」不会因为撞上锁而多等 15 秒。锁带过期时间，worker 中途退出也会自动释放；Redis 不可用时不加锁照常投递。
 - 同一条投递发之前要先在数据库里抢占（看 UPDATE 的行数），所以即使有两轮同时跑，**同一条也不会发两遍**。锁省掉的是重复试同一个死端点的时间。
+
+<Figure src={singleFlight1} alt="不加单飞锁时 4 轮重叠：同一个死端点在 60 秒里挨 8 次超时">几轮同时跑时，每轮各记各的「本轮失败过的端点」，同一个死端点被反复试。</Figure>
+
+<Figure src={singleFlight2} alt="先抢锁再登记会丢掉那一脚；先登记再抢锁，两种交错都不丢">为什么要先登记、再抢锁。</Figure>
+
+<Figure src={singleFlight3} alt="单飞锁的完整流程：登记、抢锁、投递、放锁、取登记，以及三条出错路径">完整流程，包括这一轮抛异常、拿到锁后 Redis 断开、放锁失败三条出错的路。</Figure>
 
 代码：[`webhook_delivery.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/open/service/webhook_delivery.py) 的 `deliver_pending` 和 `deliver_pending_single_flight`。
 

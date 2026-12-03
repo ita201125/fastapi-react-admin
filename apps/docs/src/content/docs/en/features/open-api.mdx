@@ -7,6 +7,10 @@ sidebar:
 
 import shot from '../../../../../../../docs/screenshots/open-app.png'
 import ProductShot from '../../../../components/ProductShot.astro'
+import Figure from '../../../../components/Figure.astro'
+import singleFlight1 from '../../../../assets/figures/single-flight-1-overlap.png'
+import singleFlight2 from '../../../../assets/figures/single-flight-3-order.png'
+import singleFlight3 from '../../../../assets/figures/single-flight-4-flow.png'
 import DiagramFlow from '../../../../components/DiagramFlow.astro'
 import { flows } from '../../../../data/flows'
 
@@ -199,6 +203,12 @@ Due deliveries go out in rounds: one every 15 seconds, plus one right after any 
 - **Endpoint fairness:** deliveries for endpoints with zero consecutive failures are fetched first, then the rest. Within a batch, endpoints take turns, and an endpoint that fails twice in a round is skipped until the next round.
 - **Single-flight lock:** a round has to take a Redis lock first. If the lock is taken, another round is already running. The caller then records a rerun request and tries the lock; the running round, after releasing the lock, sees the request and runs once more (up to 3 extra rounds). A commit that bumps into the lock therefore doesn't wait 15 seconds for the next scheduled round. The lock expires on its own if a worker dies, and if Redis is unavailable delivery continues without the lock.
 - Each delivery is claimed in the database before sending (the UPDATE row count decides), so even two overlapping rounds **never send the same delivery twice**. The lock only saves time that would be spent retrying the same dead endpoint.
+
+<Figure src={singleFlight1} alt="Without the lock, four overlapping rounds hit the same dead endpoint eight times in 60 seconds">When rounds overlap, each keeps its own list of endpoints that failed this round, so the same dead endpoint is retried again and again.</Figure>
+
+<Figure src={singleFlight2} alt="Taking the lock before recording the rerun can lose a kick; recording first loses nothing in either interleaving">Why the rerun request is recorded before trying the lock.</Figure>
+
+<Figure src={singleFlight3} alt="The full single-flight flow: record, lock, deliver, release, take the rerun request, plus three failure paths">The full flow, including the three failure paths: the round raises, Redis drops after the lock is taken, and releasing the lock fails.</Figure>
 
 Code: `deliver_pending` and `deliver_pending_single_flight` in [`webhook_delivery.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/open/service/webhook_delivery.py).
 
