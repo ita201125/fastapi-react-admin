@@ -390,6 +390,10 @@ web 的抽屉每次打开是新挂载、碰巧没踩到。
 拦提交也只算能填的字段 —— 只按 `id in initial` 时，流程改版后变成只读 / 删掉的字段上的标记永远拦着提交（网页端 `start-sheet.tsx` 同改成 `id in form`）。
 **实测证据**（2026-12-03）：`tests/ai-marks.test.mjs` 新增 4 条，六种变异（恢复不看 editable · 拦提交不看 editable · 对标记不删 / 会加 / 没草稿当全核对 · 快照不带标记）各打红一条。
 **没测到的**：屏上接线 —— `changeForm` 读 `formRef` / `marksRef`、回前台的监听、提交前重拉、自动保存前先 GET 再存，只过了 typecheck / lint；网页端那一行没有单测（只过了 typecheck）。
+🔴 **一次自动保存 = GET + PUT，要排队，GET 失败也照存（#500 复审）。** 两步加起来可能超过防抖的 1.5 秒：不排队时两次保存交叠，旧表单那次后到盖掉新的，
+`stop()` 也只等得到最后一次；GET 失败原来让整次不存，这次的表单改动就丢了。现在 `lib/draft-save.ts`：`createSerialQueue`（后一次等前一次落地，链尾从不 reject）·
+`persistDraft`（GET 失败带本地标记照存 —— 最多让人多核对一次）。另外先记 `lastRef` 再同步本地标记、排到时再比一次快照：反过来的话同步触发 effect 重跑，1.5 秒后白发一轮相同的 GET + PUT。
+**实测证据**（2026-12-03）：`tests/draft-save.test.mjs` 5 条，五种变异（GET 失败不存 · 存前不对标记 · 没标记也 GET · 不排队 · 链尾 reject）各红一条。「先记 lastRef 再同步」「排到时比快照」是 hook 里的顺序，没有测试。
 
 ## 服务器地址（`server-form.tsx` · `lib/revoke.ts` · `lib/server-url.ts`，#406）
 

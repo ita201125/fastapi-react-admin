@@ -18,6 +18,7 @@ import { toast } from '@/components/ui/toast'
 import { Tile, Track, UserPicker } from '@/components/workflow'
 import { WorkflowForm } from '@/components/workflow-form'
 import { draftSnapshot, keepUntouchedMarks, pendingMarks, restoreMarks, syncMarks } from '@/lib/ai-marks'
+import { createSerialQueue, persistDraft } from '@/lib/draft-save'
 import { useDebounced } from '@/lib/debounce'
 import { useSession } from '@/lib/session'
 import {
@@ -452,7 +453,8 @@ function Banner({
  * 边填边存草稿：停手 1.5 秒存一次，内容没变不存（同 web `useDraftAutosave`）。
  *
  * `stop()` / `resume()`：提交那一刻先停 —— 防抖里排着的那次保存要是在提交成功之后才发出去，
- * 服务端刚删掉的草稿又被存回来。`stop()` 还要**等正在路上的那次落地**：已经发出去的 PUT 拦不住
+ * 服务端刚删掉的草稿又被存回来。`stop()` 还要**等排着的、路上的全部落地**：已经发出去的 PUT 拦不住。
+ * 一次保存 = 对标记的 GET + PUT，排成一条链（`lib/draft-save.ts`），不会交叠
  */
 function useDraftAutosave(
   code: string,
@@ -466,51 +468,50 @@ function useDraftAutosave(
   const [status, setStatus] = React.useState<'idle' | 'saving' | 'error'>('idle')
   const [savedAt, setSavedAt] = React.useState<string | null>(null)
   const stoppedRef = React.useRef(false)
-  const inflightRef = React.useRef<Promise<unknown> | null>(null)
+  // 🔴 保存排成一条链（`lib/draft-save.ts`）：GET + PUT 可能超过 1.5 秒，不排队的话旧表单那次后到会盖掉新表单
+  const [queue] = React.useState(createSerialQueue)
   // 标记跟着表单一起比、一起存（同 web）：改了 AI 填的字段，「已核对」要落到服务端，网页端打开才不再标
   const lastRef = React.useRef(draftSnapshot(form, aiFilled))
   React.useEffect(() => {
     if (!enabled) return
-    const raw = draftSnapshot(form, aiFilled)
-    if (raw === lastRef.current) return
-    const h = setTimeout(async () => {
-      if (stoppedRef.current) return
-      setStatus('saving')
-      let done: () => void = () => {}
-      inflightRef.current = new Promise<void>((r) => {
-        done = r
-      })
-      try {
-        // 全清空了：删草稿而不是存一份空的（否则下次打开是「已恢复你没提交的内容」+ 一张白表）
-        const blank = Object.values(form).every(isEmpty)
-        let marks = aiFilled
-        if (!blank && marks.length > 0) {
-          // 🔴 带着标记存之前先和服务端对一下：网页端可能已经核对掉了几项，原样存会把它们写回去（#500 评审）
-          const d = await fetchDraft(code)
-          const server = d ? (d.ai_filled ?? []) : null
-          marks = syncMarks(marks, server)
-          onServerMarks(server)
+    if (draftSnapshot(form, aiFilled) === lastRef.current) return
+    const h = setTimeout(() => {
+      void queue.run(async () => {
+        if (stoppedRef.current) return
+        // 排队期间前一次可能已经存了同样的内容（它和服务端对过标记、本地跟着同步了）—— 不再白发一轮 GET + PUT
+        if (draftSnapshot(form, aiFilled) === lastRef.current) return
+        setStatus('saving')
+        try {
+          const blank = Object.values(form).every(isEmpty)
+          const r = await persistDraft(form, aiFilled, blank, {
+            fetchMarks: async () => {
+              const d = await fetchDraft(code)
+              return d ? (d.ai_filled ?? []) : null
+            },
+            save: (f, marks) => saveDraft(code, f, marks),
+            remove: () => removeDraft(code),
+          })
+          // 🔴 先记「上次存的」，再同步本地标记：反过来的话 setState 触发 effect 重跑时 lastRef 还是旧的，
+          // 1.5 秒后再发一轮内容相同的 GET + PUT（#500 复审）
+          lastRef.current = draftSnapshot(form, r.marks)
+          if (r.server !== undefined) onServerMarks(r.server)
+          void invalidateDraftList(qc)
+          setSavedAt(new Date().toISOString())
+          setStatus('idle')
+        } catch {
+          setStatus('error')
         }
-        await (blank ? removeDraft(code) : saveDraft(code, form, marks))
-        lastRef.current = draftSnapshot(form, marks)
-        void invalidateDraftList(qc)
-        setSavedAt(new Date().toISOString())
-        setStatus('idle')
-      } catch {
-        setStatus('error')
-      } finally {
-        done()
-        inflightRef.current = null
-      }
+      })
     }, 1500)
     return () => clearTimeout(h)
-  }, [code, form, aiFilled, onServerMarks, enabled, qc])
+  }, [code, form, aiFilled, onServerMarks, enabled, qc, queue])
   return {
     status,
     savedAt,
     stop: async () => {
       stoppedRef.current = true
-      await inflightRef.current
+      // 等排着的、路上的**全部**落地（只等最后一次的话，前面那次可能在服务端删完草稿之后才到）
+      await queue.idle()
     },
     resume: () => {
       stoppedRef.current = false
