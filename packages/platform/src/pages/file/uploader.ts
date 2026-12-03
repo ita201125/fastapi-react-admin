@@ -15,6 +15,8 @@ export function useFileUploader(options: {
   /** 浮窗里每行显示的来源（「文件管理」「附件」） */
   source: string
   public?: boolean
+  /** 传完挂到哪（附件面板）。存进续传记录，刷新后从浮窗续传也能补挂（#495） */
+  attachTo?: { target_type: string; target_id: string }
   onDone?: (item: UploadItem<FileItem>) => void
 }) {
   const enqueue = useUploadStore((s) => s.enqueue)
@@ -22,7 +24,13 @@ export function useFileUploader(options: {
   const mine = traySummary(items.filter((it) => it.opts.source === options.source))
   return {
     add: (files: Iterable<File> | FileList | null | undefined) => {
-      if (files) enqueue(Array.from(files), { source: options.source, public: options.public, onDone: options.onDone })
+      if (files)
+        enqueue(Array.from(files), {
+          source: options.source,
+          public: options.public,
+          attachTo: options.attachTo,
+          onDone: options.onDone,
+        })
     },
     /** 这个来源有文件在传 / 在排队 */
     busy: mine.busy,

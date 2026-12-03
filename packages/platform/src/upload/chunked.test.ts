@@ -317,4 +317,53 @@ describe('uploadChunked', () => {
     expect(server.calls).toContain('abort s1')
     expect(resume.list()).toEqual([])
   })
+
+  it('🔴 「查询会话」在途时取消也算放弃：用旧会话 id 清服务端、删续传记录（#495）', async () => {
+    const server = fakeServer(10)
+    const resume = createResumeStore('user-a', memoryStorage())
+    const file = fileOf(bytes(15))
+    resume.set(fingerprint(file), {
+      upload_id: 'old',
+      name: file.name,
+      size: 15,
+      lastModified: file.lastModified,
+      created_at: Date.now(),
+    })
+    const pending = deferred<MultipartSession | null>()
+    const controller = new AbortController()
+    const run = uploadChunked(file, { ...server.api, status: () => pending.promise }, {
+      signal: controller.signal,
+      onBytes: () => {},
+      resume,
+      sleep: noSleep,
+    })
+    controller.abort()
+    pending.resolve(null)
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' })
+    expect(server.calls).toEqual(['abort old'])
+    expect(resume.list()).toEqual([])
+  })
+
+  it('续传记录里带上挂载目标，刷新后续传能补挂（#495）', async () => {
+    const server = fakeServer(10)
+    const resume = createResumeStore('user-a', memoryStorage())
+    const file = fileOf(bytes(30))
+    const controller = new AbortController()
+    // 第 2 片失败（不重试）→ 会话和记录留着，模拟「传到一半刷新了」
+    server.failWith((n) => (n === 2 ? { httpStatus: 400 } : null))
+    await expect(
+      uploadChunked(file, server.api, {
+        signal: controller.signal,
+        onBytes: () => {},
+        resume,
+        sleep: noSleep,
+        concurrency: 1,
+        meta: { source: '附件', attach: { target_type: 'notice', target_id: '2049629108245233664' } },
+      }),
+    ).rejects.toMatchObject({ httpStatus: 400 })
+    expect(resume.get(fingerprint(file))).toMatchObject({
+      source: '附件',
+      attach: { target_type: 'notice', target_id: '2049629108245233664' },
+    })
+  })
 })

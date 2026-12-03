@@ -17,6 +17,12 @@ export interface UploadItemOptions<R = unknown> {
   source?: string
   /** 落无鉴权的公开子树（只给富文本内联图），`/check` 和 `/upload` 要一致 */
   public?: boolean
+  /**
+   * 传完挂到哪个业务对象上（附件面板）。和 `onDone` 不同，它是**数据**，能存进续传记录 ——
+   * 刷新后从浮窗「继续」的分片上传，`onDone` 早就没了，靠它补挂载（#495）。
+   * 队列本身不读它；页面照旧在 `onDone` 里挂载，这里只是给续传留一份。
+   */
+  attachTo?: { target_type: string; target_id: string }
   /** 这一项完成时（含秒传命中）。发起它的面板关掉了也照常执行 —— 回调在队列里，不在组件里 */
   onDone?: (item: UploadItem<R>) => void
   onError?: (item: UploadItem<R>) => void

@@ -18,7 +18,7 @@ import {
   type ConditionGroup, type FilterField, type QueryMode, type QueryValue,
 } from "./types"
 import { validateQuery, type QueryError, type ValidateContext } from "./validate"
-import { countActive } from "./value"
+import { countActive, defaultViewToApply } from "./value"
 import { QueryViews, useQueryViews, type QueryView } from "./views"
 
 /** 超过这么多个条件格就折叠 —— 十几格铺三行会把表格顶下去 */
@@ -152,12 +152,13 @@ export function QueryBar({
     [value, fields, validate, onSearch]
   )
 
-  // 有默认视图就在首次进来时套用；之后用户手动改了就不再干预
+  // 有默认视图就在首次进来时套用；之后用户手动改了就不再干预。
+  // 🔴 地址栏里已经带着条件时不套用（#494）—— 见 `defaultViewToApply`
   const defaultViewApplied = React.useRef(false)
   React.useEffect(() => {
     if (defaultViewApplied.current || !views.length) return
     defaultViewApplied.current = true
-    const def = views.find((v) => v.isDefault)
+    const def = defaultViewToApply(views, applied ?? value, fields)
     if (!def) return
     // 首次载入时套用默认视图（由上面的 ref 保证只跑一次）。「默认视图」是从
     // 服务端拿到 `views` 之后才知道的，没有更早的时机可用。

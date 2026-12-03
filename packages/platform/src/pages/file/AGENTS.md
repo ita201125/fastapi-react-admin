@@ -189,6 +189,18 @@ down 只删迁移自己那几个 ID。浏览器（Playwright）：阈值填 120 
 存 2 / 1 之后同时选 1.5 MiB 和 3.5 MiB 两个文件 → 前者一次 `POST /upload`，后者 init + 4 片 + complete，
 两个文件共用一次 `upload-policy`。⚠️ MySQL / SQL Server 上的种子和迁移只过了离线编译那条守卫，没在真库上灌过
 
+#### 🔴 浮窗 / 续传的四个静默坑（#495）
+
+| 症状 | 根因 | 修法 |
+|---|---|---|
+| 「正在合并分片…」时点「取消全部」或 × 确认关闭：行写「已取消」，文件其实已落库，附件没挂、列表不刷新 | 行内按钮刻意不给 finalizing 取消，批量入口（`cancelAll` / `close`）漏了；`complete` 被 abort 后再 DELETE 会话，`onDone` 不触发 | 守卫放在队列一层：`queue.cancel` / `remove` 跳过 `finalizing`，所有入口一起兜住。关浮窗时合并中的那几项在后台照常完成 |
+| 附件面板里传大文件，中途刷新，从浮窗「继续」：显示成功，只进了文件管理，没挂到原业务对象 | 续传记录只带回 `source` / `public`，`onDone` 是函数、随刷新没了 | `UploadItemOptions.attachTo`（数据，能存）→ 续传记录 `attach`，完成后补 `POST /sys/files/relations`；有收尾却没有可存目标的（公告草稿附件：公告还没 id）记 `needsReattach`，完成后 toast「请回原页面重新添加」 |
+| Chrome「阻止所有 Cookie」/ 沙箱 iframe 下所有分片上传失败，`init` 一次都没调 | `packages/platform/src/upload/resume.ts` 的 `storage = globalThis.localStorage` 写在默认参数里，**读这个属性本身就抛**，而默认参数在 `try` 外求值 | 挪进 `try`（同文件 `dropLegacy` 的写法） |
+| 续传时「查询会话」请求在途点取消：刷新后浮窗又冒「1 项上传未完成」 | catch 里的清理条件是 `session &&`，status 没回来时 `session` 还是 null | 记下在途的旧 `upload_id`（`pendingId`），取消时一样 DELETE + 删记录。⚠️ 清 `pendingId` 要在 `throwIfAborted()` **之后** —— 取消通常发生在 status 挂起时，结果回来才轮到判断；第一版先清后判，新用例当场红 |
+
+**实测证据**（2026-12-03，vitest，没在浏览器里走过）：`packages/platform/src/upload/queue.test.ts`「合并中不能取消 / 移除」、`packages/platform/src/upload/chunked.test.ts` 两条（status 在途取消 · 记录带挂载目标）、`packages/platform/src/upload/resume.test.ts`（`localStorage` getter 抛 `SecurityError`）、`shell/upload-store.test.ts` 3 条（续传补挂 / 提示 / 不补）。
+变异各自红：去掉 finalizing 守卫（cancel、remove 各一）· 去掉 `pendingId` · 不存 `attach` · `localStorage` 回到默认参数 · 续传不补 `onDone`（红 2）。toast 文案、浮窗上的实际表现只有类型检查。
+
 ### 缩略图是「把原图当缩略图」，有闸门
 
 后端**没有缩略图列**（ContiNew Admin 有 `thumbnail_name` / `thumbnail_size`），所以

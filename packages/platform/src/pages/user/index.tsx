@@ -14,6 +14,7 @@ import { ConfirmDialog } from '../../shell/confirm-dialog'
 import { PageHeader } from '../../shell/page-header'
 import { BulkBar, RefreshButton, ResetButton } from '../_shared/filters'
 import { listState, usePageRecovery } from '../_shared/list-query'
+import { deselect } from '../_shared/row-selection'
 import { useQuerySearch } from '../_shared/use-query-search'
 import { useUrlColumnVisibility } from '../_shared/use-column-visibility'
 import { useUrlColumnOrder } from '../_shared/use-column-order'
@@ -403,6 +404,8 @@ export function UserPage({
           setDeleteError(null)
           try {
             await del.mutateAsync(pendingDelete.id)
+            // 删掉的那条要从选中里剔除，否则批量条还算着它（#494）
+            setRowSelection(deselect([pendingDelete.id]))
             setPendingDelete(null)
           } catch (e) {
             setDeleteError(e instanceof Error ? e.message : t('删除失败'))
@@ -421,10 +424,12 @@ export function UserPage({
         onConfirm={async () => {
           // 部分失败（已删除的不会回滚）由全局 mutationCache 的 onError 弹 toast
           // 说清楚失败条数，弹窗不用再自己接一份一样的文案
+          // 选中清空放 finally：部分失败时成功的那几条已经删掉了，留着选中
+          // 再点一次批量删除会把它们再发一遍（#494）
           try {
             await delMany.mutateAsync(selectedIds)
-            setRowSelection({})
           } finally {
+            setRowSelection({})
             setBulkOpen(false)
           }
         }}

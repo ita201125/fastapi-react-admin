@@ -203,4 +203,28 @@ describe('createUploadQueue', () => {
     const [item] = await settled(q)
     expect(item?.status).toBe('done')
   })
+
+  it('🔴 合并中（finalizing）的不能取消、也不能移除：complete 照常完成，onDone 照常触发（#495）', async () => {
+    const complete = deferred<R>()
+    const onDone = vi.fn()
+    const transport: UploadTransport<R> = {
+      upload: async (f, ctx) => {
+        ctx.onBytes(f.size, f.size)
+        ctx.onFinalizing()
+        const r = await complete.promise
+        ctx.signal.throwIfAborted()
+        return r
+      },
+    }
+    const q = createUploadQueue(transport)
+    const [item] = q.add([file('big.zip')], { onDone })
+    await vi.waitFor(() => expect(q.getItems()[0]?.status).toBe('finalizing'))
+    q.cancel(item!.id)
+    q.remove(item!.id)
+    expect(q.getItems()[0]?.status).toBe('finalizing')
+    complete.resolve({ id: 'merged' })
+    const [done] = await settled(q)
+    expect(done?.status).toBe('done')
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
 })

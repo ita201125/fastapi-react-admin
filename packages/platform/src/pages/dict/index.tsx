@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   createColumnHelper, useTable,
-  type ColumnVisibilityState, type RowSelectionState,
+  type RowSelectionState,
 } from '@tanstack/react-table'
 import {
   IconHistory,
@@ -34,6 +34,8 @@ import {
 } from './api'
 import { DictDataSheet, DictTypeSheet } from './forms'
 import { listState, usePageRecovery } from '../_shared/list-query'
+import { deselect } from '../_shared/row-selection'
+import { useUrlColumnVisibility } from '../_shared/use-column-visibility'
 import { DEFAULT_PAGE_SIZE } from '../_shared/pagination'
 import { ExportButton } from '../_shared/data-io/export-button'
 import { ImportSheet } from '../_shared/data-io/import-sheet'
@@ -60,6 +62,8 @@ export type DictPageSearch = {
   q?: string
   page?: number
   size?: number
+  /** 被隐藏的列 id，逗号分隔（硬纪律 2：列显隐进 URL） */
+  hide?: string
 }
 
 /** 类型一次取多少条。FBA 种子数据是十几条，超出时列表底部会给出提示 */
@@ -76,7 +80,11 @@ export function DictPage({
 }) {
   const { t } = useTranslation()
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
-  const [columnVisibility, setColumnVisibility] = React.useState<ColumnVisibilityState>({})
+  // 列显隐进 URL —— 走 onSearchChange 而不是 patch：隐掉一列不该清掉勾选、也不该跳回第一页
+  const [columnVisibility, setColumnVisibility] = useUrlColumnVisibility(
+    search.hide,
+    React.useCallback((hide) => onSearchChange?.({ ...search, hide }), [onSearchChange, search])
+  )
 
   const patch = React.useCallback(
     (n: Partial<DictPageSearch>) => {
@@ -449,6 +457,8 @@ export function DictPage({
           setDataError(null)
           try {
             await rmDataOne.mutateAsync([delData.id])
+            // 删掉的那条要从选中里剔除，否则批量条还算着它（#494）
+            setRowSelection(deselect([delData.id]))
             setDelData(null)
           } catch (e) {
             setDataError(e instanceof Error ? e.message : t('删除失败'))
@@ -464,8 +474,8 @@ export function DictPage({
         onConfirm={async () => {
           try {
             await rmData.mutateAsync(selectedIds)
-            setRowSelection({})
           } finally {
+            setRowSelection({})
             setBulkOpen(false)
           }
         }}

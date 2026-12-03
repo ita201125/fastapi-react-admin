@@ -1,4 +1,4 @@
-import { fingerprint, type ResumeStore } from './resume'
+import { fingerprint, type ResumeEntry, type ResumeStore } from './resume'
 import { UploadSessionEndedError } from './errors'
 
 /** 服务端的分片会话（`/sys/files/multipart`） */
@@ -33,8 +33,8 @@ export interface ChunkedOptions {
   /** 所有分片都传完、开始合并时调一次（浮窗显示「正在合并…」） */
   onFinalizing?: () => void
   resume?: ResumeStore
-  /** 续传记录里带上的东西（来源、是否公开），刷新后浮窗要用 */
-  meta?: { source?: string; public?: boolean }
+  /** 续传记录里带上的东西（来源、是否公开、传完挂到哪），刷新后浮窗要用 */
+  meta?: Pick<ResumeEntry, 'source' | 'public' | 'attach' | 'needsReattach'>
   /** 同时传几片。3 是经验值：再多浏览器对同域名的连接数也就那么几个，只会互相抢 */
   concurrency?: number
   /** 单片失败重试几次（网络错误 / 5xx），4xx 不重试 */
@@ -76,12 +76,21 @@ export async function uploadChunked<R>(file: File, api: ChunkedApi<R>, opts: Chu
   const fp = fingerprint(file)
 
   let session: MultipartSession | null = null
+  /**
+   * 「查询会话」在途时的那个旧会话 id。🔴 这段窗口里用户点取消（#495），`session` 还是 null，
+   * 原来 catch 里的清理条件直接不成立：服务端会话没删、续传记录还在，刷新后浮窗又冒出
+   * 「1 项上传未完成」。取消就是放弃，这个 id 也要一样清掉。
+   */
+  let pendingId: string | null = null
   try {
     signal.throwIfAborted()
     const known = resume?.get(fp)
     if (known) {
+      pendingId = known.upload_id
       session = await api.status(known.upload_id)
+      // 先判取消再清：取消常常是在 status 挂起时点的，结果要等它回来才轮到这里
       signal.throwIfAborted()
+      pendingId = null
       // 会话还活着但对不上（服务端换了分片大小、文件被改过）就不续了，重开一个
       if (session && session.size !== file.size) session = null
       if (!session) resume?.remove(fp)
@@ -96,6 +105,8 @@ export async function uploadChunked<R>(file: File, api: ChunkedApi<R>, opts: Chu
         lastModified: file.lastModified,
         source: opts.meta?.source,
         public: opts.meta?.public,
+        attach: opts.meta?.attach,
+        needsReattach: opts.meta?.needsReattach,
         created_at: Date.now(),
       })
     }
@@ -183,14 +194,15 @@ export async function uploadChunked<R>(file: File, api: ChunkedApi<R>, opts: Chu
     resume?.remove(fp)
     return result
   } catch (err) {
+    const abandonId = session?.upload_id ?? pendingId
     if (
-      session &&
+      abandonId &&
       !(opts.signal.reason instanceof UploadSessionEndedError) &&
       (opts.signal.aborted || (err instanceof Error && err.name === 'AbortError'))
     ) {
       // 取消 = 放弃：服务端的分片和会话一起清（失败了也无所谓，定时清理会兜底）
       resume?.remove(fp)
-      await api.abort(session.upload_id).catch(() => {})
+      await api.abort(abandonId).catch(() => {})
     }
     throw err
   } finally {

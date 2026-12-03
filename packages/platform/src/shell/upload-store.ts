@@ -1,5 +1,8 @@
 import { create } from 'zustand'
 
+import { t } from '@admin/i18n'
+import { toast } from '@admin/ui/components/toast'
+
 import { api, uploadBlob, uploadFile } from '../api-client/client'
 import { tokenStore } from '../api-client/token-store'
 import type { FileItem } from '../pages/file/api'
@@ -7,6 +10,7 @@ import {
   createResumeStore,
   createUploadQueue,
   fingerprint,
+  resumeFollowUp,
   sha256File,
   uploadChunked,
   type ChunkedApi,
@@ -154,7 +158,13 @@ const queue = createUploadQueue<FileItem>(
           onBytes: ctx.onBytes,
           onFinalizing: ctx.onFinalizing,
           resume: resume ?? undefined,
-          meta: { source: opts.source, public: opts.public },
+          meta: {
+            source: opts.source,
+            public: opts.public,
+            attach: opts.attachTo,
+            // 有收尾却没有可存的挂载目标（公告草稿的附件）：续传后只能提示回原页面
+            needsReattach: Boolean(opts.onDone) && !opts.attachTo,
+          },
         })
       }
       return uploadFile<FileItem>(`/api/v1/sys/files/upload${opts.public ? '?public=true' : ''}`, file, 'file', {
@@ -195,6 +205,7 @@ export const useUploadStore = create<UploadTrayState>()((set, get) => {
     clearFinished: queue.clear,
     setCollapsed: (v) => set({ collapsed: v }),
     close: () => {
+      // 合并中的那几项 `queue.remove` 会跳过（#495）：它们在后台照常完成，onDone 照常触发
       for (const it of queue.getItems()) queue.remove(it.id)
       set({ open: false, collapsed: false })
     },
@@ -229,7 +240,38 @@ export const useUploadStore = create<UploadTrayState>()((set, get) => {
     continueResumable: (fp, file) => {
       const target = get().resumable.find((r) => r.fp === fp)
       if (!target || fingerprint(file) !== fp) return false
-      get().enqueue([file], { source: target.entry.source, public: target.entry.public })
+      const { entry } = target
+      // 🔴 原来的 onDone 随刷新没了（#495）：只带回 source / public 的话，附件面板里传的大文件
+      // 续传完显示成功，却只进了文件管理、没挂到原业务对象上。按续传记录里的数据补上
+      const follow = resumeFollowUp(entry)
+      const onDone =
+        follow === null
+          ? undefined
+          : (item: UploadItem<FileItem>) => {
+              const done = item.result
+              if (!done) return
+              if (follow.kind === 'attach') {
+                void api
+                  .POST('/api/v1/sys/files/relations', { body: { file_ids: [done.id], ...follow.target } })
+                  .catch((e: unknown) =>
+                    toast.error(
+                      t('文件已上传但挂载失败：{{err}}', { err: e instanceof Error ? e.message : t('未知错误') }),
+                      { timeout: 8000 },
+                    ),
+                  )
+              } else {
+                toast.warning(
+                  t('「{{name}}」已上传到文件管理，但没有加到原来的位置，请回原页面重新添加', { name: entry.name }),
+                  { timeout: 10000 },
+                )
+              }
+            }
+      get().enqueue([file], {
+        source: entry.source,
+        public: entry.public,
+        attachTo: entry.attach,
+        onDone,
+      })
       return true
     },
     discardResumable: (fp) => {

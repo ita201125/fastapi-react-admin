@@ -225,3 +225,12 @@ ego 浏览器逐处实测（CDP `Fetch` 回 502，带跨域头）八处都对，
 前端 23 条，变异：退回 `in` 查找（4 条红）· 不去重 · 「全部」先写 · 失败只看 `isError`，各自红。
 ⚠️ 第一版的原型链用例写的是 `toString` / `valueOf`，变异下 5 条只红 2 条 —— 它们转小写后根本不在原型链上，用例本身证明不了什么，换成了大小写混写的 `constructor` / `__proto__`。
 浏览器（ego，真实后端 + 前端）：用接口造一个颜色 `teal` 的临时项 → 界面上编辑，颜色下拉显示「原值：teal」→ 只改标签保存 → 库里 `color` 仍是 `teal`（临时数据已硬删）。`failedWithoutData` 只有单测，组件层没有单独在浏览器里复现「有数据时重取失败」。
+
+## 🔴 行选中和列显隐：删完要剔除，默认隐藏的列要能「全显示」（#494）
+
+| 症状 | 根因 | 修法 |
+|---|---|---|
+| 勾 A、B → 行菜单单删 A → 批量条还是「已选 2」，批量删除把 A 再发一遍（用户页逐条 DELETE，弹「1 / 2 项删除失败」而 B 其实删掉了） | 选中态按 `getRowId` 存，单删成功后没人剔除那个 id；批量删除部分失败时 `setRowSelection({})` 写在 `await` 后面、被 throw 跳过 | 单删成功后 `setRowSelection(deselect([id]))`（[row-selection.ts](row-selection.ts)）；批量清选中挪进 `finally`。用户 / 字典项 / 通知公告三页 |
+| 字典页、在线用户页隐掉的列 F5 后又冒出来 | 两页还在用 `React.useState`，违反硬纪律 2 | 都换成 `useUrlColumnVisibility`（路由 schema 补 `hide`）。在线用户的 UUID 列**默认隐藏**：hook 多一个 `defaultHidden`，URL 没有 `hide` = 按默认；和默认一致不写 URL；把默认隐藏的也勾出来时写 `hide=-`（`HIDE_NONE`）——不写的话「全显示」和「没碰过」都是没有 `hide`，下一次渲染又被默认值摁回去，和在线用户页「不限」那条同一个坑 |
+
+**实测证据**（2026-12-03，只有单测，页面没在浏览器里走过）：`row-selection.test.ts` 3 条、`use-column-visibility.test.ts` 5 条；变异「不删 id」红 2 条、「全显示不写占位」红 1 条、「`hide` 缺省不用默认」红 1 条。页面里「单删后调 `deselect`」「批量清选中在 `finally`」只有类型检查。

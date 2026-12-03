@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useTable, type ColumnVisibilityState, type RowSelectionState } from '@tanstack/react-table'
+import { useTable, type RowSelectionState } from '@tanstack/react-table'
 import { IconLogout } from '@tabler/icons-react'
 
 import { DataTable, DataTableColumnVisibility } from '@admin/ui/components/data-table'
@@ -11,6 +11,7 @@ import { ConfirmDialog } from '../../shell/confirm-dialog'
 import { PageHeader } from '../../shell/page-header'
 import { BulkBar } from '../_shared/filters'
 import { useQuerySearch } from '../_shared/use-query-search'
+import { useUrlColumnVisibility } from '../_shared/use-column-visibility'
 import { DEFAULT_REFRESH, MetricCard, MonitorError, RefreshBar } from '../_shared/monitor'
 import {
   currentSessionUuid,
@@ -21,6 +22,7 @@ import {
   type OnlineSession,
 } from './api'
 import { COLUMN_LABELS, buildColumns } from './columns'
+import { filterSessions } from './filter'
 import { features } from './table-features'
 import { DEFAULT_PAGE_SIZE } from '../_shared/pagination'
 import { ListBody, PageShell } from '../_shared/page-shell'
@@ -44,7 +46,12 @@ export type LogOnlineSearch = {
   refresh?: number
   /** 摆开但还没填值的格子（见 `_shared/use-query-search`） */
   f?: string
+  /** 被隐藏的列 id，逗号分隔；缺省 = 只收起 UUID，`-` = 全部显示 */
+  hide?: string
 }
+
+// UUID 平时没人看，但排查「同一个人开了几个端」时要 —— 放进列显隐里默认收起
+const DEFAULT_HIDDEN = ['session_uuid']
 
 /**
  * 可筛字段。**这一页的筛选全在前端做** —— 接口一次把 Redis 里的
@@ -88,10 +95,12 @@ export function LogOnlinePage({
   const qc = useQueryClient()
 
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({})
-  const [columnVisibility, setColumnVisibility] = React.useState<ColumnVisibilityState>({
-    // UUID 平时没人看，但排查「同一个人开了几个端」时要 —— 放进列显隐里默认收起
-    session_uuid: false,
-  })
+  // 列显隐进 URL（硬纪律 2）—— 走 onSearchChange 而不是 patch：隐掉一列不该清掉勾选、也不该跳回第一页
+  const [columnVisibility, setColumnVisibility] = useUrlColumnVisibility(
+    search.hide,
+    React.useCallback((hide) => onSearchChange?.({ ...search, hide }), [onSearchChange, search]),
+    DEFAULT_HIDDEN
+  )
 
   const patch = React.useCallback(
     (n: Partial<LogOnlineSearch>) => {
@@ -107,7 +116,7 @@ export function LogOnlinePage({
    *
    * ⚠️ 搜索/重置要清选中行：这一页的「批量下线」同理会打到看不见的会话上。
    */
-  const qb = useQuerySearch({ fields: FIELDS, search, onSearchChange, keep: ['refresh'] })
+  const qb = useQuerySearch({ fields: FIELDS, search, onSearchChange, keep: ['refresh', 'hide'] })
 
   /**
    * 「连接」在用户还没碰过筛选栏之前，按 `online=1`（只看真正在线的）处理——
@@ -121,11 +130,16 @@ export function LogOnlinePage({
    * 「不限」永远选不生效（实测：两个真实会话，切到不限点搜索，表格纹丝不动
    * 还是只显示在线那一条）。所以默认值只在**从没提交过**时生效，一旦真的
    * 提交过一次（哪怕提交的就是「不限」＝清空这个筛选），就必须原样尊重。
+   *
+   * 🔴 「提交过」必须是 **state**，不能是 ref（#494）：它是下面 `filtered` 那个
+   * useMemo 的输入。默认态和「重置 / 不限」之后 URL 都没有 `online`，`qb.params`
+   * 引用不变，ref 翻了也没人通知 memo 重算 —— 表格照旧只显示在线会话，要等
+   * 轮询带来新数据才自愈（刷新间隔设 0 时永远不恢复）。
    */
-  const onlineTouchedRef = React.useRef(false)
+  const [onlineTouched, setOnlineTouched] = React.useState(false)
   const submitQuery = React.useCallback(
     (v: Parameters<typeof qb.submit>[0]) => {
-      onlineTouchedRef.current = true
+      setOnlineTouched(true)
       setRowSelection({})
       qb.submit(v)
     },
@@ -134,7 +148,7 @@ export function LogOnlinePage({
   const clearFilters = React.useCallback(() => {
     // 「重置」和别的列表页一样，回到的是「不限」（全部），不是这里的智能默认——
     // 重置的语义本来就是「清空全部条件」
-    onlineTouchedRef.current = true
+    setOnlineTouched(true)
     setRowSelection({})
     qb.reset()
   }, [qb])
@@ -150,38 +164,10 @@ export function LogOnlinePage({
   // 后者会让隐藏 tab 切回来时整列跳一下，也没法做快照测试
   const now = dataUpdatedAt || Date.now()
 
-  const filtered = React.useMemo(() => {
-    const kw = String(qb.params.q ?? '')
-      .trim()
-      .toLowerCase()
-    let list = all
-    if (kw) {
-      list = list.filter(
-        (s) =>
-          s.username.toLowerCase().includes(kw) ||
-          s.nickname.toLowerCase().includes(kw) ||
-          s.ip.toLowerCase().includes(kw)
-      )
-    }
-    // 用户还没提交过任何一次搜索/重置时，undefined 按「只看在线」处理；
-    // 之后就原样尊重用户的选择（哪怕就是「不限」也是 undefined，不能再套默认）
-    const online = qb.params.online ?? (onlineTouchedRef.current ? undefined : 1)
-    if (online !== undefined) list = list.filter((s) => s.status === Number(online))
-    /**
-     * 接口给的是 Redis SCAN 顺序（等于随机），必须自己排。
-     *
-     * 排序键用 **expire_time** 而不是 last_login_time：
-     * `last_login_time` 是**用户**的最后登录时间，同一个人的多个会话经常一模一样
-     * （刷新 token 也会把旧的 last_login_time 抄进新 token），排出来是一堆并列；
-     * 而 expire_time = 会话创建时间 + 固定 TTL，**每个会话都不同**，倒序就是
-     * 「最新的会话在最前」。并列时再用 last_login_time 兜一层。
-     *
-     * 两个字段都是 'YYYY-MM-DD HH:mm:ss'，可以直接字典序比。
-     */
-    return [...list].sort(
-      (a, b) => b.expire_time.localeCompare(a.expire_time) || b.last_login_time.localeCompare(a.last_login_time)
-    )
-  }, [all, qb.params])
+  const filtered = React.useMemo(
+    () => filterSessions(all, qb.params, onlineTouched),
+    [all, qb.params, onlineTouched]
+  )
 
   const total = filtered.length
   const totalPages = Math.max(1, Math.ceil(total / size))

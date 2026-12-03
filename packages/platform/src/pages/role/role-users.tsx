@@ -235,9 +235,11 @@ export function RoleUsers({
 /**
  * 移出后会一个角色都不剩的人要单独点名 —— 那等于把他挡在系统门外。
  *
- * 用户的完整角色不能从列表数据里读：`?role=` 过滤会把 `roles` 截成只剩当前角色，
- * 那样判断出来的结果是「所有人都会变成裸角色」，永远误报。这里对每个待移出的人
- * 单独查一次 `/users/{pk}/roles`，只在确认框打开时发生。
+ * 对每个待移出的人单独查一次 `/users/{pk}/roles`（`staleTime: 0`），只在确认框打开时发生：
+ * 列表行是全局 `staleTime` 内的缓存，可能已经过期（别人刚改过他的角色），
+ * 「会不会被移空」要按确认那一刻的真实角色判断。
+ * （以前这里还写着「`?role=` 过滤会把 `roles` 截成只剩当前角色」—— 后端早就改成子查询了，
+ * 见 `crud_user.get_select`，列表里的 `roles` 是完整的，那条理由已经不成立。）
  */
 function RemoveHint({ users, roleId, roleName }: { users: User[] | null; roleId: string; roleName: string }) {
   const { t } = useTranslation()

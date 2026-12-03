@@ -194,6 +194,11 @@ export function createUploadQueue<R>(transport: UploadTransport<R>, hooks: Uploa
     cancel: (id) => {
       const item = get(id)
       if (!item) return
+      // 🔴 合并中不能取消（#495）：分片都到了，服务端可能已经合并完、文件已落库。
+      // 这时 abort 掉 complete 再 DELETE 会话，行写「已取消」，但文件照样在库里，
+      // 而 onDone（附件挂载 / 刷新列表）永远不触发。浮窗的行内按钮本来就不给取消，
+      // 批量入口（取消全部 / 关闭浮窗）都走这里，守卫放在队列一层兜住所有入口
+      if (item.status === 'finalizing') return
       if (item.status === 'queued') {
         patch(id, { status: 'canceled' })
         return
@@ -208,7 +213,8 @@ export function createUploadQueue<R>(transport: UploadTransport<R>, hooks: Uploa
     },
     remove: (id) => {
       const item = get(id)
-      if (!item) return
+      // 合并中的也不能移除：移除 = abort + 丢掉这一行，后果同上
+      if (!item || item.status === 'finalizing') return
       if (isActive(item)) controllers.get(id)?.abort()
       items = items.filter((it) => it.id !== id)
       emit()
