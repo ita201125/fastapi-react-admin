@@ -21,7 +21,7 @@ import math
 import re
 import uuid
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -292,18 +292,29 @@ class MultipartService:
         if not await redis_client.set(_lock_key(upload_id), '1', nx=True, ex=600):
             raise errors.ConflictError(msg=t('error.file.upload_finalizing'))
         try:
-            record = await MultipartService._assemble(db, session, file_type.value, user_id)
+            record, discard = await MultipartService._assemble(db, session, file_type.value, user_id)
             # 🔴 先提交、再删分片和会话（#493）：反过来的话提交失败（连接抖动、死锁牺牲）时记录回滚了，
-            # 会话和分片却已经没了 —— 重试 complete 只能拿到 404，合并出来的对象成了没人认领的孤儿。
-            # 和 #394 修的「先动对象、后提交」是同一个形状。路由因此用 `CurrentSession`，事务在这里收。
-            await db.commit()
+            # 会话和分片却已经没了 —— 重试 complete 只能拿到 404。和 #394 修的「先动对象、后提交」同一个形状。
+            # 路由因此用 `CurrentSession`，事务在这里收。
+            try:
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                # 合并出来的新对象没有记录认领了：删掉，重试会按新文件名再拼一份
+                if discard is not None:
+                    await discard()
+                raise
+            # 清理放在锁里：先放锁的话，双击 / 重试的第二个请求能进来读正在被删的分片，拿到一个误导的「上传失败」
+            await MultipartService._drop(await MultipartService._parts_target(db, session.storage_id), session)
         finally:
             await redis_client.delete(_lock_key(upload_id))
-        await MultipartService._drop(await MultipartService._parts_target(db, session.storage_id), session)
         return record
 
     @staticmethod
-    async def _assemble(db: AsyncSession, session: MultipartSession, file_type: str, user_id: int) -> File:
+    async def _assemble(
+        db: AsyncSession, session: MultipartSession, file_type: str, user_id: int
+    ) -> tuple[File, Callable[[], Awaitable[None]] | None]:
+        """拼出最终对象并建记录（不提交）。第二项：提交失败时删掉新对象的回调；命中秒传时为 None"""
         parts_target = await MultipartService._parts_target(db, session.storage_id)
         final_target = await MultipartService._final_target(db, session)
         stored = build_stored_name(session.name)
@@ -339,8 +350,12 @@ class MultipartService:
         )
         if existing:
             await delete_object(final_target, relative)
-            record = existing
-        else:
+            return existing, None
+
+        async def discard() -> None:
+            await delete_object(final_target, relative)
+
+        try:
             record = await file_dao.create(
                 db,
                 {
@@ -357,7 +372,10 @@ class MultipartService:
                     'created_by': user_id,
                 },
             )
-        return record
+        except Exception:
+            await discard()
+            raise
+        return record, discard
 
     @staticmethod
     async def _drop(parts_target: StorageTarget, session: MultipartSession) -> None:

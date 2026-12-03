@@ -97,13 +97,38 @@ class TaskSchedulerService:
         if obj.name != current.name and await task_scheduler_dao.get_by_name(db, obj.name):
             raise errors.ConflictError(msg=t('error.task.scheduler_name_exists'))
         TaskSchedulerService._assert_task_registered(obj.task)
-        return await task_scheduler_dao.update(db, pk, obj)
+        return await task_scheduler_dao.update(db, pk, obj, rearm=TaskSchedulerService._rearms(current, obj))
 
     @staticmethod
     async def set_enabled(*, db: AsyncSession, pk: int, enabled: bool) -> int:
-        if not await task_scheduler_dao.get(db, pk):
+        current = await task_scheduler_dao.get(db, pk)
+        if not current:
             raise errors.NotFoundError(msg=t('error.task.scheduler_not_found'))
-        return await task_scheduler_dao.set_enabled(db, pk, enabled)
+        rearm = enabled and current.one_off and not current.enabled
+        return await task_scheduler_dao.set_enabled(db, pk, enabled, rearm=rearm)
+
+    @staticmethod
+    def _rearms(current: TaskScheduler, obj: UpdateTaskSchedulerParam) -> bool:
+        """这次修改要不要让一次性调度「再跑一次」（#493）。
+
+        🔴 one_off 的退役判据是 `total_run_count >= 1`（`utils/schedulers.py: is_retired`），而那是**累计**值、
+        接口上原来没有清零入口：一条跑过 37 次的周期调度勾上「只运行一次」、或跑过的一次性调度停用再启用 /
+        改了触发时间，都被当成「已经跑过」永远不再载入，列表上却照样显示启用。
+
+        只在这几种「用户明确要它再触发」的修改上清零 —— 改备注、改名、原样保存**不算**：
+        已经跑完的一次性任务（数据迁移、群发通知）因为改了一个字再执行一次，是事故。
+        ⚠️ 不能拿 `updated_time > last_run_time` 判：任何写都会刷 `updated_time`，而且 v0.9.1 之前
+        beat 的回写也刷它 —— 老库里每一条跑过的一次性调度都会满足这个不等式，升级即全部重跑。
+        """
+        if not obj.one_off:
+            return False
+        if not current.one_off or (obj.enabled and not current.enabled):
+            return True
+        if obj.type != current.type or obj.crontab != current.crontab:
+            return True
+        if (obj.interval_every, obj.interval_period) != (current.interval_every, current.interval_period):
+            return True
+        return not _same_instant(obj.start_time, current.start_time)
 
     @staticmethod
     async def delete(*, db: AsyncSession, obj: DeleteTaskSchedulerParam) -> int:
@@ -166,3 +191,12 @@ class TaskResultService:
 
 task_scheduler_service: TaskSchedulerService = TaskSchedulerService()
 task_result_service: TaskResultService = TaskResultService()
+
+
+def _same_instant(a: datetime | None, b: datetime | None) -> bool:
+    """两个时间是不是同一刻。库里读回来的可能是 naive（按应用时区解释），接口传进来的带时区"""
+    if a is None or b is None:
+        return a is b
+    from backend.app.task.utils.schedulers import _aware
+
+    return _aware(a) == _aware(b)

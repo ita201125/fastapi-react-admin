@@ -421,11 +421,12 @@ def test_session_belongs_to_its_owner() -> None:
     _with_service(go)
 
 
-def test_failed_commit_keeps_the_session() -> None:
+def test_failed_commit_keeps_the_session(isolated_upload_dir: Path) -> None:
     """🔴 #493：合并后提交失败（连接抖动、死锁牺牲），会话和分片要还在 —— 重试 complete 才不至于只能拿到 404。
 
     原来 `_drop` 在 `_assemble` 末尾、提交之前；记录回滚了，会话和分片却已经删了。
-    变异：把 `_drop` 挪回 `db.commit()` 之前 → 红。
+    合并出来的最终对象也要删掉 —— 没有记录认领它，重试会按新文件名再拼一份。
+    变异：把 `_drop` 挪回 `db.commit()` 之前 → 红；去掉提交失败时的 `discard()` → 红。
     """
 
     async def go(svc: Any, db: Any) -> None:
@@ -450,6 +451,8 @@ def test_failed_commit_keeps_the_session() -> None:
         await svc.abort(db=db, upload_id=uid, user_id=1)
 
     _with_service(go)
+    finals = [p for p in isolated_upload_dir.rglob('*') if p.is_file() and '_multipart' not in p.parts]
+    assert finals == [], f'提交失败后合并出的对象没删：{finals}'
 
 
 # ─── 存储 ───────────────────────────────────────────────────────────────────

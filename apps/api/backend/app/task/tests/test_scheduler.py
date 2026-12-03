@@ -96,37 +96,6 @@ def test_one_off_stops_after_first_run():
     assert ModelEntry(row).is_due()[0] is False
 
 
-def test_one_off_rearmed_after_user_edit():
-    """#493：跑过的调度被用户改过（改成一次性 / 停用再启用 / 改开始时间）之后要再跑一次，跑完再退役。
-
-    `total_run_count` 是累计值、接口上没有清零入口 —— 只看它的话，改过的也永远不载入，列表却显示启用。
-    变异：`_rearmed` 恒返回 False → 第一条红。
-    """
-    now = timezone.now()
-    edited = make_row(
-        crontab='* * * * *',
-        one_off=True,
-        total_run_count=37,
-        last_run_time=now - timedelta(days=1),
-        updated_time=now - timedelta(minutes=5),
-    )
-    assert sched_mod.is_retired(edited, now) is False
-
-    ran_since = make_row(
-        crontab='* * * * *',
-        one_off=True,
-        total_run_count=38,
-        last_run_time=now - timedelta(minutes=1),
-        updated_time=now - timedelta(minutes=5),
-    )
-    assert sched_mod.is_retired(ran_since, now) is True
-
-    never_edited = make_row(
-        crontab='* * * * *', one_off=True, total_run_count=1, last_run_time=now - timedelta(minutes=1)
-    )
-    assert sched_mod.is_retired(never_edited, now) is True
-
-
 # ── 两条回归 ────────────────────────────────────────────────────────────────
 
 

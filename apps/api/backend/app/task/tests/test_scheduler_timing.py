@@ -238,11 +238,7 @@ def test_one_off_fires_only_once(db):
             TaskScheduler.__table__
             .update()
             .where(TaskScheduler.id == pk)
-            # 同 test_one_off_survives_a_reload：只拨时间，不冒充用户的修改
-            .values(
-                last_run_time=timezone.now() - timedelta(seconds=EVERY * 2),
-                updated_time=TaskScheduler.updated_time,
-            )
+            .values(last_run_time=timezone.now() - timedelta(seconds=EVERY * 2))
         )
         sess.commit()
     s.tick_until_idle()
@@ -309,12 +305,7 @@ def test_one_off_survives_a_reload(db, monkeypatch):
             TaskScheduler.__table__
             .update()
             .where(TaskScheduler.id == pk)
-            # 拨的是时间，不是「用户改了它」：和 beat 自己的回写一样显式保留 updated_time，
-            # 否则 onupdate 把它改成现在 —— #493 之后那等于「改过之后还没跑过」，会重新武装
-            .values(
-                last_run_time=timezone.now() - timedelta(seconds=EVERY * 2),
-                updated_time=TaskScheduler.updated_time,
-            )
+            .values(last_run_time=timezone.now() - timedelta(seconds=EVERY * 2))
         )
         sess.commit()
 

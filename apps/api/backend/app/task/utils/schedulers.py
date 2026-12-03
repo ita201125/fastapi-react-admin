@@ -110,23 +110,8 @@ def is_retired(row: TaskScheduler, now: datetime) -> bool:
     return (
         not row.enabled
         or (row.expire_time is not None and now >= row.expire_time)
-        or (row.one_off and (row.total_run_count or 0) >= 1 and not _rearmed(row))
+        or (row.one_off and (row.total_run_count or 0) >= 1)
     )
-
-
-def _rearmed(row: TaskScheduler) -> bool:
-    """one_off 跑过之后用户又改过它（改成一次性 / 停用再启用 / 改开始时间）：重新武装，再跑一次（#493）。
-
-    🔴 不能只看 `total_run_count >= 1`：那是**累计**值，接口上没有清零入口。原来的判据下，
-    一条跑过 37 次的周期调度勾上「只运行一次」、或跑过的一次性调度停用再启用，都会被当成「已经跑过」
-    永远不再载入，而列表上它照样显示启用。
-
-    `updated_time` 只有用户的写会动（beat 的 `_persist` / `sync` 显式写回原值，见 `ModelEntry._anchor`），
-    所以「用户最后一次改它」晚于「最后一次触发」= 改过之后还没跑过。跑完那一次 `last_run_time` 追上来，又退役。
-    """
-    if row.updated_time is None or row.last_run_time is None:
-        return False
-    return _aware(row.updated_time) > _aware(row.last_run_time)
 
 
 class ModelEntry(ScheduleEntry):

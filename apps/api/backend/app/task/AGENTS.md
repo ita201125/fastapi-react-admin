@@ -482,3 +482,13 @@ redis-py `parse_url` / SQLAlchemy `make_url` 把四种密码（含 `/`、空格�
 `GetTaskResultDetail.model_validate` 3 条全失败，修之后是 `NotRegistered: notification.deliver_pending` 这样的一行。
 `tests/test_result_values.py` 8 条（失败 / 无参数 / 多参数 / 字典 / 整数 / 字符串 / 空 七种详情 + 一页混着失败的列表）：
 修之前 6 条红（字符串和空两条本来就过）；变异 —— 去掉校验器 6 条红，去掉失败那一支 3 种失败 + 列表红。
+
+## 🔴 跑过的调度改成「只运行一次」/ 一次性调度停用再启用，之后永远不触发（#493）
+
+**症状**：列表显示「启用」，beat 却不载入它，一次都不跑，没有报错。
+**根因**：退役判据 `total_run_count >= 1`（`is_retired`）读的是**累计**值，原来没有清零入口。
+**修法**：`scheduler_service._rearms` 只在 one_off 假→真、停用→启用、改类型 / crontab / 间隔 / 开始时间时清零计数；
+改备注、改名、原样保存**不清**（跑完的群发通知改一个字就再发一遍是事故）。
+❌ 不要用 `updated_time > last_run_time` 判：任何写都刷它，v0.9.1（#183）前 beat 回写也刷它 —— 老库升级即全部重跑。
+**实测证据**（2026-12-03，PostgreSQL）：`test_scheduler_api.py::test_one_off_rearms_only_on_meaningful_edits` 走真接口，
+37 次时勾 one_off → 0；只改备注 → 仍 1；停用 → 1、再启用 → 0；改 crontab → 0。变异 `_rearms` 恒 False / 恒 True 都红。

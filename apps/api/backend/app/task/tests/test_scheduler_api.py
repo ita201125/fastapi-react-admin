@@ -192,6 +192,59 @@ def test_update_keeps_name_check(client: TestClient, token_headers, created, uni
     assert client.get(f'{BASE}/{created}', headers=token_headers).json()['data']['crontab'] == '30 4 * * *'
 
 
+def _set_run_count(pk: str, count: int) -> None:
+    """模拟 beat 已经触发过 count 次（接口上没有写计数的入口）"""
+    from sqlalchemy import create_engine, update
+
+    from backend.app.task.model import TaskScheduler
+    from backend.tests.utils.db import sync_test_db_url
+
+    engine = create_engine(sync_test_db_url(), future=True)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                update(TaskScheduler)
+                .where(TaskScheduler.id == int(pk))
+                .values(total_run_count=count, updated_time=TaskScheduler.updated_time)
+            )
+    finally:
+        engine.dispose()
+
+
+def _run_count(client: TestClient, headers, pk: str) -> int:
+    return client.get(f'{BASE}/{pk}', headers=headers).json()['data']['total_run_count']
+
+
+def test_one_off_rearms_only_on_meaningful_edits(client: TestClient, token_headers, created, uniq):
+    """🔴 #493：one_off 退役看的是累计计数，「再跑一次」只能靠清零 —— 而且只在用户明确要它再触发时清。
+
+    - 跑过 37 次的周期调度勾上「只运行一次」→ 清零（原来永远不再载入，列表却显示启用）
+    - 跑完的一次性调度只改备注 → **不清**（改一个字就把群发通知再发一遍是事故）
+    - 停用再启用 / 改触发时间 → 清零
+    变异：`_rearms` 恒返回 False → 第一处红；恒返回 True → 改备注那处红。
+    """
+    body = {'name': uniq, 'task': 'maintenance.prune_logs', 'type': 1, 'crontab': '15 3 * * *'}
+    _set_run_count(created, 37)
+
+    assert client.put(f'{BASE}/{created}', headers=token_headers, json={**body, 'one_off': True}).status_code == 200
+    assert _run_count(client, token_headers, created) == 0
+
+    _set_run_count(created, 1)
+    r = client.put(f'{BASE}/{created}', headers=token_headers, json={**body, 'one_off': True, 'remark': '只改备注'})
+    assert r.status_code == 200, r.text
+    assert _run_count(client, token_headers, created) == 1
+
+    assert client.put(f'{BASE}/{created}/status', headers=token_headers, params={'enabled': False}).status_code == 200
+    assert _run_count(client, token_headers, created) == 1
+    assert client.put(f'{BASE}/{created}/status', headers=token_headers, params={'enabled': True}).status_code == 200
+    assert _run_count(client, token_headers, created) == 0
+
+    _set_run_count(created, 1)
+    r = client.put(f'{BASE}/{created}', headers=token_headers, json={**body, 'one_off': True, 'crontab': '45 5 * * *'})
+    assert r.status_code == 200, r.text
+    assert _run_count(client, token_headers, created) == 0
+
+
 # ── 删 ──────────────────────────────────────────────────────────────────────
 
 
