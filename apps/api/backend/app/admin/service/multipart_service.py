@@ -299,9 +299,11 @@ class MultipartService:
             try:
                 await db.commit()
             except Exception:
-                await db.rollback()
-                # 合并出来的新对象没有记录认领了：删掉，重试会按新文件名再拼一份
-                if discard is not None:
+                # 合并出来的新对象没有记录认领就删掉（重试会按新文件名再拼一份）。🔴 但提交结果可能是**不确定**的：
+                # COMMIT 在库里生效了、应答丢在路上，这里照样拿到异常。那时删对象就是「记录指向空文件」，
+                # 比留一个孤儿糟得多（`storage_ops.delete_object` 的原则）—— 所以用新会话确认记录真不在才删。
+                # 不显式 rollback：`get_db` 关会话时会回滚，连接已断时 rollback 自己还会抛、盖掉原异常
+                if discard is not None and not await MultipartService._committed(db, record.id):
                     await discard()
                 raise
             # 清理放在锁里：先放锁的话，双击 / 重试的第二个请求能进来读正在被删的分片，拿到一个误导的「上传失败」
@@ -376,6 +378,16 @@ class MultipartService:
             await discard()
             raise
         return record, discard
+
+    @staticmethod
+    async def _committed(db: AsyncSession, pk: int) -> bool:
+        """提交报错之后，记录到底落没落库。查不出结论就当落了（宁可留孤儿对象）"""
+        try:
+            async with AsyncSession(db.bind) as fresh:
+                return await fresh.get(File, pk) is not None
+        except Exception as e:
+            log.warning(f'确认分片合并记录 {pk} 是否已提交失败，保留合并出的对象：{e}')
+            return True
 
     @staticmethod
     async def _drop(parts_target: StorageTarget, session: MultipartSession) -> None:

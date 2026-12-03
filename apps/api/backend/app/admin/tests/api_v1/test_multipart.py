@@ -455,6 +455,38 @@ def test_failed_commit_keeps_the_session(isolated_upload_dir: Path) -> None:
     assert finals == [], f'提交失败后合并出的对象没删：{finals}'
 
 
+def test_commit_that_landed_but_raised_keeps_the_object(isolated_upload_dir: Path) -> None:
+    """🔴 复审 #497：提交结果不确定（COMMIT 在库里生效、应答丢在路上）时不能删合并出的对象 ——
+    否则库里那条记录指向空文件，之后同内容的上传还会秒传命中这条坏记录。
+    变异：去掉 `_committed` 判断、无条件 `discard()` → 红。
+    """
+
+    async def go(svc: Any, db: Any) -> None:
+        uid = (await svc.init(db=db, user_id=1, name='landed.zip', size=1, public=False))['upload_id']
+
+        async def one_byte() -> AsyncIterator[bytes]:  # ruff: ignore[unused-async] - 异步生成器，ruff 误报
+            yield b'x'
+
+        await svc.put_part(db=db, upload_id=uid, part=1, user_id=1, body=one_byte(), content_length=1)
+        real_commit = db.commit
+
+        async def landed_then_boom() -> None:
+            await real_commit()
+            raise ConnectionError('应答丢了')
+
+        db.commit = landed_then_boom
+        try:
+            with pytest.raises(ConnectionError):
+                await svc.complete(db=db, upload_id=uid, user_id=1)
+        finally:
+            db.commit = real_commit
+        await svc.abort(db=db, upload_id=uid, user_id=1)
+
+    _with_service(go)
+    finals = [p for p in isolated_upload_dir.rglob('*') if p.is_file() and '_multipart' not in p.parts]
+    assert len(finals) == 1, f'记录已落库，对象却被删了：{finals}'
+
+
 # ─── 存储 ───────────────────────────────────────────────────────────────────
 
 

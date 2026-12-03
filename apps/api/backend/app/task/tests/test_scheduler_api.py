@@ -245,6 +245,34 @@ def test_one_off_rearms_only_on_meaningful_edits(client: TestClient, token_heade
     assert _run_count(client, token_headers, created) == 0
 
 
+def test_one_off_remark_only_edit_without_start_time_keeps_count(client: TestClient, token_headers, created, uniq):
+    """🔴 复审 #497：`_rearms` 只比客户端**传了**的字段。
+
+    前端编辑表单不带 `start_time`；接口调用方也可能不带 `crontab`。拿 schema 默认值和库里比必然「变了」，
+    于是只改备注就把跑完的一次性任务再跑一遍。
+    变异：去掉 `field in sent` 判断 → 红。
+    """
+    full = {
+        'name': uniq,
+        'task': 'maintenance.prune_logs',
+        'type': 1,
+        'crontab': '15 3 * * *',
+        'one_off': True,
+        'start_time': '2030-01-01T00:00:00Z',
+    }
+    assert client.put(f'{BASE}/{created}', headers=token_headers, json=full).status_code == 200
+    _set_run_count(created, 1)
+
+    like_the_form = {k: v for k, v in full.items() if k != 'start_time'} | {'remark': '只改备注'}
+    assert client.put(f'{BASE}/{created}', headers=token_headers, json=like_the_form).status_code == 200
+    assert _run_count(client, token_headers, created) == 1
+
+    no_crontab = {k: v for k, v in like_the_form.items() if k != 'crontab'} | {'remark': '又改备注'}
+    assert client.put(f'{BASE}/{created}', headers=token_headers, json=no_crontab).status_code == 200
+    assert _run_count(client, token_headers, created) == 1
+    assert client.get(f'{BASE}/{created}', headers=token_headers).json()['data']['crontab'] == '15 3 * * *'
+
+
 # ── 删 ──────────────────────────────────────────────────────────────────────
 
 

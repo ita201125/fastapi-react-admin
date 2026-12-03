@@ -1,6 +1,7 @@
 import json
+import operator
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -120,15 +121,25 @@ class TaskSchedulerService:
         ⚠️ 不能拿 `updated_time > last_run_time` 判：任何写都会刷 `updated_time`，而且 v0.9.1 之前
         beat 的回写也刷它 —— 老库里每一条跑过的一次性调度都会满足这个不等式，升级即全部重跑。
         """
+        # 🔴 只比客户端**传了**的字段：没传的取的是 schema 默认值（crontab 默认 `* * * * *`、start_time 默认 None），
+        # 拿它和库里比必然「变了」—— 而 `exclude_unset` 又不会把它写进库，结果是调度没动、计数却清了。
+        # 前端编辑表单就不带 start_time，只改备注也会误判（复审 #497）
+        sent = obj.model_fields_set
+
+        def changed(field: str, same: Callable[[Any, Any], bool] = operator.eq) -> bool:
+            return field in sent and not same(getattr(obj, field), getattr(current, field))
+
         if not obj.one_off:
             return False
         if not current.one_off or (obj.enabled and not current.enabled):
             return True
-        if obj.type != current.type or obj.crontab != current.crontab:
-            return True
-        if (obj.interval_every, obj.interval_period) != (current.interval_every, current.interval_period):
-            return True
-        return not _same_instant(obj.start_time, current.start_time)
+        return (
+            changed('type')
+            or changed('crontab', lambda a, b: (a or '').split() == (b or '').split())
+            or changed('interval_every')
+            or changed('interval_period')
+            or changed('start_time', _same_instant)
+        )
 
     @staticmethod
     async def delete(*, db: AsyncSession, obj: DeleteTaskSchedulerParam) -> int:
