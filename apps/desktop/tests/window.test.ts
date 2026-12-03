@@ -5,8 +5,9 @@ import { test } from "node:test"
 import vm from "node:vm"
 import ts from "typescript"
 
-function loadWindow(devServer?: string) {
+function loadWindow(devServer?: string, isPackaged = false) {
   const opened: string[] = []
+  const loaded: string[] = []
   const warnings: string[] = []
   let openHandler: (event: { url: string }) => { action: string }
   let navigateHandler: (
@@ -25,7 +26,8 @@ function loadWindow(devServer?: string) {
       openDevTools() {},
     }
     once() {}
-    loadURL() {
+    loadURL(url: string) {
+      loaded.push(url)
       return Promise.resolve()
     }
   }
@@ -57,6 +59,7 @@ function loadWindow(devServer?: string) {
   )
   const main = load("../src/main/window.ts", {
     electron: {
+      app: { isPackaged },
       BrowserWindow,
       shell: {
         openExternal: (url: string) => {
@@ -72,9 +75,11 @@ function loadWindow(devServer?: string) {
     "@admin/platform/desktop/http-url": urlModule,
     "./config": { readConfig: () => ({ kiosk: false }) },
     "./protocol": { APP_ORIGIN: "app://local" },
-  }) as { createMainWindow: () => unknown }
+  }) as { createMainWindow: () => unknown; DEV_SERVER_URL?: string }
   main.createMainWindow()
   return {
+    devServerUrl: main.DEV_SERVER_URL,
+    loaded,
     opened,
     warnings,
     rejectNextOpen() {
@@ -175,4 +180,17 @@ test("external-open rejection is handled without logging URL secrets", async () 
   await Promise.resolve()
   assert.equal(win.warnings.length, 1)
   assert.equal(win.warnings[0].includes("private"), false)
+})
+
+test("packaged builds ignore the dev server environment variable", () => {
+  const dev = loadWindow("http://localhost:8888")
+  assert.equal(dev.devServerUrl, "http://localhost:8888")
+  assert.deepEqual(dev.loaded, ["http://localhost:8888"])
+  assert.equal(dev.navigate("http://localhost:8888/menu"), false)
+
+  const packaged = loadWindow("http://localhost:8888", true)
+  assert.equal(packaged.devServerUrl, undefined)
+  assert.deepEqual(packaged.loaded, ["app://local/"])
+  assert.equal(packaged.navigate("app://local/menu"), false)
+  assert.equal(packaged.navigate("http://localhost:8888/menu"), true)
 })

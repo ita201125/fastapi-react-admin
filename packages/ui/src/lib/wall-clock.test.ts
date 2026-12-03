@@ -35,6 +35,12 @@ describe("wallNow / wallToday", () => {
     expect(getDateTimePickerTimeZone()).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
   })
 
+  it("浏览器不认识的时区回落到跟浏览器，之后取「现在」不抛 RangeError（#494）", () => {
+    setDateTimePickerTimeZone("Not/AZone")
+    expect(getDateTimePickerTimeZone()).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
+    expect(() => wallNow(AT)).not.toThrow()
+  })
+
   it("午夜读成 0 点，不是 24 点", () => {
     // 北京时间 2026-11-30 00:00:00
     expect(fields(wallNow(Date.UTC(2026, 10, 29, 16, 0, 0), "Asia/Shanghai"))).toEqual([2026, 11, 30, 0, 0, 0])

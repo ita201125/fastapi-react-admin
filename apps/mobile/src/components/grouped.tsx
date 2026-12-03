@@ -120,6 +120,7 @@ export function ListItem({
   count,
   inset = 16,
   onPress,
+  onLongPress,
   testID,
   className,
   children,
@@ -129,6 +130,8 @@ export function ListItem({
   /** 分隔线左边内缩多少。行首有头像时传「左内边距 + 头像宽 + 间距」 */
   inset?: number
   onPress?: () => void
+  /** 不传 = 长按没反应（通知屏只给能删的行传，#449） */
+  onLongPress?: () => void
   testID?: string
   className?: string
   children: React.ReactNode
@@ -136,6 +139,7 @@ export function ListItem({
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
       testID={testID}
       className={cn(
         'bg-card active:bg-muted overflow-hidden',

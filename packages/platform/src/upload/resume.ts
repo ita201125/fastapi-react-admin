@@ -15,7 +15,26 @@ export interface ResumeEntry {
   /** 浮窗里显示的来源（「文件管理」「附件」） */
   source?: string
   public?: boolean
+  /** 传完要挂到的业务对象（附件面板），续传完成后补挂载（#495） */
+  attach?: { target_type: string; target_id: string }
+  /**
+   * 发起方有业务收尾（`onDone`）、但它存不进来（公告草稿里的附件：公告还没保存，没有 id 可挂）。
+   * 续传完成后要明说「只进了文件管理，请回原页面重新添加」，不能显示成成功就完了
+   */
+  needsReattach?: boolean
   created_at: number
+}
+
+/**
+ * 续传完成后要补做什么（#495）。浮窗「继续」时原来的 `onDone` 已经随刷新没了，
+ * 续传记录里只剩数据：有挂载目标就补挂，有收尾却没目标就提示回原页面。
+ */
+export function resumeFollowUp(
+  entry: Pick<ResumeEntry, 'attach' | 'needsReattach'>
+): { kind: 'attach'; target: { target_type: string; target_id: string } } | { kind: 'reattach' } | null {
+  if (entry.attach) return { kind: 'attach', target: entry.attach }
+  if (entry.needsReattach) return { kind: 'reattach' }
+  return null
 }
 
 const KEY = 'admin:uploads:resume'
@@ -26,9 +45,16 @@ export function fingerprint(file: Pick<File, 'name' | 'size' | 'lastModified'>):
   return `${file.name}|${file.size}|${file.lastModified}`
 }
 
-function readAll(key: string, storage: Storage | undefined = globalThis.localStorage): Record<string, ResumeEntry> {
+/**
+ * 🔴 `globalThis.localStorage` 必须在 `try` **里面**取（#495）。
+ *
+ * Chrome「阻止所有 Cookie」、沙箱 iframe 下，**读这个属性本身**就抛 SecurityError。
+ * 原来写成默认参数 `storage = globalThis.localStorage`，默认参数在函数体的 `try` 之外求值，
+ * 于是 get / set / list 全抛，分片上传一片都不传 —— 和文件头「失败就当没有续传记录」正相反。
+ */
+function readAll(key: string, storage?: Storage): Record<string, ResumeEntry> {
   try {
-    const raw = storage?.getItem(key)
+    const raw = (storage ?? globalThis.localStorage)?.getItem(key)
     const all = raw ? (JSON.parse(raw) as Record<string, ResumeEntry>) : {}
     const now = Date.now()
     for (const [fp, entry] of Object.entries(all)) {
@@ -40,10 +66,11 @@ function readAll(key: string, storage: Storage | undefined = globalThis.localSto
   }
 }
 
-function writeAll(key: string, all: Record<string, ResumeEntry>, storage: Storage | undefined = globalThis.localStorage): void {
+function writeAll(key: string, all: Record<string, ResumeEntry>, storage?: Storage): void {
   try {
-    if (Object.keys(all).length === 0) storage?.removeItem(key)
-    else storage?.setItem(key, JSON.stringify(all))
+    const target = storage ?? globalThis.localStorage
+    if (Object.keys(all).length === 0) target?.removeItem(key)
+    else target?.setItem(key, JSON.stringify(all))
   } catch {
     /* 存不下就算了：最坏是刷新之后从头传 */
   }

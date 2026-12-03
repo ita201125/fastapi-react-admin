@@ -317,4 +317,54 @@ describe('uploadChunked', () => {
     expect(server.calls).toContain('abort s1')
     expect(resume.list()).toEqual([])
   })
+
+  it('🔴 「查询会话」在途时取消也算放弃：删本地续传记录，不 DELETE 服务端会话（#495 / #501 评审）', async () => {
+    const server = fakeServer(10)
+    const resume = createResumeStore('user-a', memoryStorage())
+    const file = fileOf(bytes(15))
+    resume.set(fingerprint(file), {
+      upload_id: 'old',
+      name: file.name,
+      size: 15,
+      lastModified: file.lastModified,
+      created_at: Date.now(),
+    })
+    const pending = deferred<MultipartSession | null>()
+    const controller = new AbortController()
+    const run = uploadChunked(file, { ...server.api, status: () => pending.promise }, {
+      signal: controller.signal,
+      onBytes: () => {},
+      resume,
+      sleep: noSleep,
+    })
+    controller.abort()
+    // 会话其实还活着（可能是另一个标签页在用）：取消时不能顺手把它删了
+    pending.resolve({ upload_id: 'old', name: 'f', size: 15, chunk_size: 10, total_parts: 2, uploaded_parts: [1] })
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' })
+    expect(server.calls).toEqual([])
+    expect(resume.list()).toEqual([])
+  })
+
+  it('续传记录里带上挂载目标，刷新后续传能补挂（#495）', async () => {
+    const server = fakeServer(10)
+    const resume = createResumeStore('user-a', memoryStorage())
+    const file = fileOf(bytes(30))
+    const controller = new AbortController()
+    // 第 2 片失败（不重试）→ 会话和记录留着，模拟「传到一半刷新了」
+    server.failWith((n) => (n === 2 ? { httpStatus: 400 } : null))
+    await expect(
+      uploadChunked(file, server.api, {
+        signal: controller.signal,
+        onBytes: () => {},
+        resume,
+        sleep: noSleep,
+        concurrency: 1,
+        meta: { source: '附件', attach: { target_type: 'notice', target_id: '2049629108245233664' } },
+      }),
+    ).rejects.toMatchObject({ httpStatus: 400 })
+    expect(resume.get(fingerprint(file))).toMatchObject({
+      source: '附件',
+      attach: { target_type: 'notice', target_id: '2049629108245233664' },
+    })
+  })
 })

@@ -37,6 +37,8 @@ export function UploadTray() {
   }, [bind, qc])
 
   const summary = traySummary(items)
+  /** 关浮窗会真正取消的个数：合并中的不算（`queue.remove` 跳过它们，#495） */
+  const cancellable = summary.active + summary.queued - summary.finalizing
 
   // 离开页面前拦一下：刷新 / 关标签页会把进行中的上传全丢掉
   React.useEffect(() => {
@@ -95,7 +97,8 @@ export function UploadTray() {
         collapsed={collapsed}
         etaSeconds={trayEta(items)}
         onToggle={() => setCollapsed(!collapsed)}
-        onClose={() => (summary.busy ? setConfirmClose(true) : close())}
+        // 只剩合并中的时候直接关：它们不会被取消，在后台照常完成（#495）
+        onClose={() => (cancellable > 0 ? setConfirmClose(true) : close())}
         onCancelAll={cancelAll}
         onCancel={cancel}
         onRetry={retry}
@@ -105,7 +108,13 @@ export function UploadTray() {
         open={confirmClose}
         onOpenChange={setConfirmClose}
         title={t('取消全部上传？')}
-        description={t('还有 {{n}} 个文件没传完，关闭浮窗会把它们全部取消。', { n: summary.active + summary.queued })}
+        description={
+          <>
+            {t('还有 {{n}} 个文件没传完，关闭浮窗会把它们全部取消。', { n: cancellable })}
+            {summary.finalizing > 0 &&
+              t('正在合并的 {{n}} 个文件不会取消，会在后台完成。', { n: summary.finalizing })}
+          </>
+        }
         confirmText={t('取消上传并关闭')}
         destructive
         onConfirm={() => {

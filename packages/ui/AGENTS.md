@@ -406,3 +406,13 @@ cn('data-[side=right]:sm:max-w-sm', 'data-[side=right]:sm:max-w-lg')  // → 只
 grep -oE '(data-\[[^]]+\]|has-\[[^]]+\]):(sm:)?(max-w|min-w|h|w|size)-[^ "]+' \
   packages/ui/src/components/select.tsx
 ```
+
+### 🔴 三个组件的静默交互坑（#494，单测 + 变异，未在浏览器里走过）
+
+| 组件 | 症状 | 根因 → 修法 |
+|---|---|---|
+| `picker-field.tsx` | 焦点在输入框里按 Esc，日期 / 时间面板关不掉（现有 E2E 先点了面板里的按钮，走不到这条） | 「点输入框不关」的守卫只看 `event.target` 在不在输入框，Esc 的 keydown target **就是**输入框 → `picker-field-state.ts` 的 `shouldIgnoreClose` 只吞 `reason === 'outside-press'` |
+| `multi-select.tsx` | 搜「销售」剩 3 项点「全选」，选中的是全部可用项；已选但不在 options 里的值被抹掉 | `onValueChange(allOn ? [] : enabled)` 不看过滤、整体替换 → `multi-select-state.ts` 的 `bulkToggle`：全选 = 当前值 ∪ 过滤后可用项，取消只去掉那一批。过滤后的条目要在 Root context 里用 `useFilteredItems()` 拿，所以按钮拆成了子组件 |
+| `data-grid/index.tsx` | 虚拟滚动下斑马纹每滚一行翻一次、键盘焦点落到别的数据行；拖完列宽后表头拖拽换列序失效 | 行下标用的是窗口下标 → 传 `vItems[i].index`，焦点按行 id 记（`data-grid/focus.ts`）；`resizing` 只在手柄的 `pointerup` 复位，鼠标几乎总在手柄外松开 → `pointerdown` 时在 `window` 上挂一次性 `pointerup` / `pointercancel` |
+
+**实测证据**（2026-12-03）：`picker-field-state.test.ts` 4 条（变异「不看 reason」红 1）· `multi-select-state.test.ts` 4 条（变异「整体替换」红 1、「全选全部可用项」红 2）· `data-grid/focus.test.ts` 5 条（变异「不按 id 找」红 2）。`resizing` 复位、虚拟行下标、`useFilteredItems` 接线只有类型检查。

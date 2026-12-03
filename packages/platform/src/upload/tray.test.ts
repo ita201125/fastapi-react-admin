@@ -8,8 +8,14 @@ const item = (status: string, size = 100, loaded = 0, speed: number | null = nul
 describe('traySummary', () => {
   it('按状态分桶，busy = 活跃 + 排队', () => {
     const s = traySummary([item('uploading'), item('queued'), item('done'), item('failed'), item('canceled'), item('hashing')])
-    expect(s).toEqual({ total: 6, active: 2, queued: 1, done: 1, failed: 1, canceled: 1, busy: true })
+    expect(s).toEqual({ total: 6, active: 2, queued: 1, done: 1, failed: 1, canceled: 1, finalizing: 0, busy: true })
     expect(traySummary([item('done'), item('failed')]).busy).toBe(false)
+  })
+
+  it('合并中的单独计数（也算 active）：关浮窗的确认框只数会被取消的那些（#501 评审）', () => {
+    const s = traySummary([item('finalizing'), item('uploading'), item('queued')])
+    expect(s).toMatchObject({ active: 2, queued: 1, finalizing: 1, busy: true })
+    expect(s.active + s.queued - s.finalizing).toBe(2)
   })
 })
 

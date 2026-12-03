@@ -111,6 +111,17 @@ export function NotifyPolicyPage() {
         </p>
       )}
 
+      {/* 已有数据时后台重取失败：行留着、错误挂横幅（pages 分册「取数状态」那节，#494）。
+          原来只在「失败且没数据」时画错误块，重取失败一点提示都没有 */}
+      {query.error && query.data && (
+        <QueryError
+          error={query.error}
+          onRetry={() => void query.refetch()}
+          className="shrink-0"
+          testId="policy-refetch-error"
+        />
+      )}
+
       {query.error && !query.data ? (
         <QueryError error={query.error} onRetry={() => void query.refetch()} />
       ) : (
