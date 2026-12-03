@@ -227,7 +227,9 @@ class CRUDNotification(DataScopedCRUD[Notification]):
         if not pks:
             return 0
         already = set((await self.get_read_map(db, user_id, pks)).keys())
-        fresh = [pk for pk in dict.fromkeys(pks) if pk not in already]
+        # 按固定顺序插：两个「全部已读」并发时（`get_unread_ids` 不排序）各按各的顺序插，
+        # 互相等对方的唯一索引键 → 死锁，`OperationalError` 不会被下面的 `except IntegrityError` 接住
+        fresh = sorted(pk for pk in dict.fromkeys(pks) if pk not in already)
         if not fresh:
             return 0
         # 走 ORM 实例而不是 core `insert()`：`read_time` 的 `default_factory`

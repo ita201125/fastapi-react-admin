@@ -275,6 +275,13 @@ SQL Server 上新表不是 IDENTITY；autogenerate 和迁移后的库比对没�
 | 一行在 `_deliver_one` 里抛异常（抢占 / 读行时库抖一下），同批排在后面的这一轮都不发 | `deliver_pending` 没有逐行兜底（Webhook 那边 #396 补过） | 逐行 `try`，记 `log.exception`、计入 `stats['error']`；抛了的那一行若已抢到，停在 sending，超时后由 `reclaim_stale` 归成「结果未知」（不重发） | `test_channels.py::TestWorker::test_one_row_raising_does_not_stop_the_rest_of_the_batch` |
 
 - 第三条的测试打桩 `get_read_map` 第一次返回空，模拟「查的那一刻对方的行还不可见」—— 真并发两条请求在 TestClient 里排不出那个交错
+- 🔴 **保存点只接得住 `IntegrityError`，接不住死锁**：两个「全部已读」并发时各按各的顺序插（`get_unread_ids` 不排序），互相等对方的唯一索引键，
+  死锁报的是 `OperationalError`。所以 `fresh` 按 ID 升序插（评审指出的；死锁本身是推断，没复现过 ——
+  `test_mark_read_inserts_in_a_fixed_order` 只守「顺序和入参无关」，改回不排序 → 红）。
+  ⚠️ 保存点吃下真实唯一约束报错这条路径只在 PostgreSQL 上跑过：SQL Server 上 DDL 报错后保存点会丢（`c0000000comments` 迁移记过），DML 的 2627 是否同样要看 CI 的 `pytest · SQL Server`
+- 🔴 **兜底改成可重试之后，通知类型自己的 `sms_params` 回调出错（KeyError 之类）也会被当瞬时异常重试 4 次、拖约 2.5 小时**（评审指出的）。
+  回调挪到发送的 `try` 外面单独接，判 `permanent / bad_params`、不调发送。`test_sms_params_callback_bug_is_permanent_not_retried`：
+  把回调挪回发送的 `try` 里 → 红在 `retryable / unexpected`
 - ⚠️ `deliver_pending` 的**总预算 / 端点公平**（Webhook 那边 #473 补的那一套）这次没做：通知一轮里每行最多是一次 SMTP / 短信 / 机器人请求，
   要不要加、加多少要按 worker 队列的实际负载定，单独开
 

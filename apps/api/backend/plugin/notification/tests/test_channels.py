@@ -602,6 +602,39 @@ class TestSenderClassification:
         result = _call(client, senders.send_sms, row, spec)
         assert (result.outcome.value, result.reason) == expected
 
+    def test_sms_params_callback_bug_is_permanent_not_retried(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#498 评审：通知类型自己的 `sms_params` 回调抛 KeyError 是使用方的 bug，再试也一样 ——
+        放在发送的 try 里就被当成瞬时异常重试 4 次（约 2.5 小时）。不该调到发送"""
+        from types import SimpleNamespace
+
+        from backend.plugin.sms.service.sms_service import sms_service
+
+        sent: list[object] = []
+
+        async def _send(**kwargs: object) -> None:  # ruff: ignore[unused-async]
+            sent.append(kwargs)
+
+        def _broken(title: str, content: str) -> dict[str, str]:
+            return {'x': {}['missing']}
+
+        monkeypatch.setattr(sms_service, 'send', _send)
+        kind = SimpleNamespace(code='pytest.broken', sms_template='captcha', sms_params=_broken)
+        row = NotificationDelivery(
+            notification_id=None,
+            user_id=1,
+            kind='pytest.broken',
+            channel='sms',
+            address='13800000000',
+            title='t',
+            content='c',
+            link=None,
+            status='sending',
+        )
+        result = _call(client, senders.send_sms, row, kind)
+        assert (result.outcome, result.reason, sent) == (senders.Outcome.permanent, 'bad_params', [])
+
 
 # ── 接口 ─────────────────────────────────────────────────────────────────────
 
