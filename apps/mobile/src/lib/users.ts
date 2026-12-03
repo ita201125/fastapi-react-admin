@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
+import { nextPageParam } from '@/lib/paging'
 
 /**
  * 用户模块的取数 —— **移动端第一个「列表 → 详情 → 写操作」的范式样板。**
@@ -86,7 +87,7 @@ export function useUsers(filter: UserFilter) {
      * 后者在「最后一页刚好装满」时会多请求一次空页；FBA 的 `PageData` 直接
      * 给了 `total_pages`，用它就没有边界情况。
      */
-    getNextPageParam: (last) => (last.page < last.total_pages ? last.page + 1 : undefined),
+    getNextPageParam: nextPageParam,
     /*
      * 🔴 **搜索时保留上一套结果，否则每敲一次（防抖落地）整块列表都会变骨架屏。**
      *

@@ -451,8 +451,15 @@ export function invalidateDraftList(qc: ReturnType<typeof useQueryClient>) {
   return qc.invalidateQueries({ queryKey: startKeys.drafts, exact: true })
 }
 
-export function saveDraft(code: string, form: FormData): Promise<unknown> {
-  return api.PUT('/api/v1/sys/workflow/drafts/{code}', { params: { path: { code } }, body: { form, ai_filled: [] } })
+/**
+ * 🔴 `aiFilled` 要原样回传（`lib/ai-marks.ts`）：写死 `[]` 的话手机上改一个字，网页端 AI 帮填留下的
+ * 「请核对」标记就被自动保存清空了（#496）
+ */
+export function saveDraft(code: string, form: FormData, aiFilled: readonly string[]): Promise<unknown> {
+  return api.PUT('/api/v1/sys/workflow/drafts/{code}', {
+    params: { path: { code } },
+    body: { form, ai_filled: [...aiFilled] },
+  })
 }
 
 export function removeDraft(code: string): Promise<unknown> {

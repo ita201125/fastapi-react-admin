@@ -1,4 +1,4 @@
-import { ApiError, forecastItems, isEmpty, missingRequired, type TrackItem } from '@admin/api'
+import { ApiError, forecastItems, formRules, isEmpty, missingRequired, type TrackItem } from '@admin/api'
 import { formatDateTime } from '@admin/i18n'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { ChevronRightIcon, TriangleAlertIcon } from 'lucide-react-native'
@@ -17,6 +17,7 @@ import { Text } from '@/components/ui/text'
 import { toast } from '@/components/ui/toast'
 import { Tile, Track, UserPicker } from '@/components/workflow'
 import { WorkflowForm } from '@/components/workflow-form'
+import { keepUntouchedMarks, pendingMarks, restoreMarks } from '@/lib/ai-marks'
 import { useDebounced } from '@/lib/debounce'
 import { useSession } from '@/lib/session'
 import {
@@ -43,6 +44,8 @@ import {
  *   那是另一张没写完的单，存进去会把它覆盖、提交会把它删掉（同 web `fromOld`）
  * - 草稿存服务端（一人一流程一份）：边填边存，网页端填了一半手机上能接着填，提交成功服务端顺手删掉
  * - 下面的「审批流程」是服务端按**当前填的内容**试算的：天数改成 5，就多出一个上级主管
+ * - 🔴 网页端「AI 帮我填」留在草稿上的「还没核对」标记（`ai_filled`）原样带着走：存草稿时回传（人改过的去掉），
+ *   还有没核对的就拦提交、让人去网页端核对（手机上没有逐项「没问题」的按钮），见 `lib/ai-marks.ts`（#496）
  */
 export default function StartScreen() {
   const { t } = useTranslation()
@@ -84,6 +87,7 @@ export default function StartScreen() {
           code={code}
           sf={sf.data}
           initial={fromId ? old.data?.form_data : draft.data?.form}
+          initialAiFilled={fromId ? undefined : draft.data?.ai_filled}
           initialFiles={fromId ? old.data?.files : undefined}
           restoredAt={fromId ? undefined : draft.data?.updated_time}
           draftError={!fromId && !!draft.error}
@@ -98,6 +102,7 @@ function Filler({
   code,
   sf,
   initial,
+  initialAiFilled,
   initialFiles,
   restoredAt,
   draftError,
@@ -106,6 +111,8 @@ function Filler({
   code: string
   sf: StartForm
   initial?: FormData
+  /** 草稿上「AI 填的、还没核对」的字段（网页端的 AI 帮填留下的） */
+  initialAiFilled?: string[]
   initialFiles?: Record<string, { name: string }>
   restoredAt?: string
   draftError: boolean
@@ -136,12 +143,13 @@ function Filler({
   const [form, setForm] = React.useState<FormData>(() =>
     initial ? Object.fromEntries(Object.entries(initial).filter(([k]) => editable.has(k))) : {},
   )
+  const [aiFilled, setAiFilled] = React.useState<string[]>(() => restoreMarks(initialAiFilled, initial))
   const [selected, setSelected] = React.useState<Record<string, string[]>>({})
   const [errors, setErrors] = React.useState<Record<string, string>>({})
   const [urgent, setUrgent] = React.useState(false)
   const [restored, setRestored] = React.useState(!!restoredAt && !!initial && Object.keys(initial).length > 0)
   const [picking, setPicking] = React.useState<{ id: string; name: string } | null>(null)
-  const draft = useDraftAutosave(code, form, !fromOld)
+  const draft = useDraftAutosave(code, form, aiFilled, !fromOld)
   // 一次填写 = 一个幂等键：网络抖动重试 / 双击提交不会建出两张单
   const [key] = React.useState(idempotencyKey)
 
@@ -166,7 +174,22 @@ function Filler({
     { key: 'end', kind: 'end', title: t('结束'), state: 'future' },
   ]
 
+  // 现在还算数的未核对标记：按条件不显示的字段除外（它画不出来，拦着就永远交不了）
+  const inactive = React.useMemo(() => formRules(schema, form).inactive, [schema, form])
+  const pending = pendingMarks(aiFilled, inactive)
+
+  // 🔴 附件上传完才回调 `changeForm`（`WorkflowForm` 用最新值合并）—— 拿闭包里的 `form` 比的话，上传期间别处的改动
+  // 会被当成「没改」、AI 的值会被当成「人改过」去掉标记（同 web `formRef`）。读这个 ref，不读闭包
+  const formRef = React.useRef(form)
+  React.useLayoutEffect(() => {
+    formRef.current = form
+  })
+
   function changeForm(next: FormData) {
+    const prev = formRef.current
+    formRef.current = next
+    // 人改了 AI 填的字段 = 核对过了，标记去掉
+    setAiFilled((marks) => keepUntouchedMarks(marks, prev, next))
     setForm(next)
     // 改过的字段的报错当场去掉，别让人改完了还盯着一行红字
     setErrors((errs) => Object.fromEntries(Object.entries(errs).filter(([k]) => next[k] === form[k])))
@@ -174,11 +197,17 @@ function Filler({
 
   async function submit() {
     const errs: Record<string, string> = {}
+    // 🔴 AI 填的每一项都要人核对过才能提交（同 web）。手机上没有「没问题」按钮：去网页端点，或者在这里改过
+    for (const id of pending) errs[id] = t('AI 填的，还没核对：到网页端点「没问题」，或在这里改过')
     for (const [k, label] of Object.entries(missingRequired(schema, form, editable))) {
       errs[k] = t('请填写「{{f}}」', { f: label })
     }
     for (const n of pickNodes) if (!selected[n.id]?.length) errs[`select:${n.id}`] = t('请选择审批人')
     setErrors(errs)
+    if (pending.length) {
+      toast.error(t('还有 {{n}} 项 AI 填的没核对，请到网页端核对', { n: pending.length }))
+      return
+    }
     if (Object.keys(errs).length) {
       toast.error(t('还有 {{n}} 项没填', { n: Object.keys(errs).length }))
       return
@@ -207,7 +236,9 @@ function Filler({
     await draft.stop()
     try {
       await removeDraft(code)
+      formRef.current = {}
       setForm({})
+      setAiFilled([])
       setErrors({})
       setRestored(false)
     } catch (e) {
@@ -242,6 +273,13 @@ function Filler({
           </Banner>
         ) : draftError ? (
           <Banner tone="warn">{t('上次的草稿没读出来，可以照常填写')}</Banner>
+        ) : null}
+        {!fromOld && pending.length > 0 ? (
+          <Banner tone="warn" testID="wf-ai-pending">
+            {t('有 {{n}} 项是网页端 AI 帮你填的，还没核对。到网页端逐项核对后才能提交（在这里改过的那一项算核对过）', {
+              n: pending.length,
+            })}
+          </Banner>
         ) : null}
 
         <GroupHeader>{t('申请内容')}</GroupHeader>
@@ -367,16 +405,17 @@ function Banner({
  * `stop()` / `resume()`：提交那一刻先停 —— 防抖里排着的那次保存要是在提交成功之后才发出去，
  * 服务端刚删掉的草稿又被存回来。`stop()` 还要**等正在路上的那次落地**：已经发出去的 PUT 拦不住
  */
-function useDraftAutosave(code: string, form: FormData, enabled: boolean) {
+function useDraftAutosave(code: string, form: FormData, aiFilled: string[], enabled: boolean) {
   const qc = useQueryClient()
   const [status, setStatus] = React.useState<'idle' | 'saving' | 'error'>('idle')
   const [savedAt, setSavedAt] = React.useState<string | null>(null)
   const stoppedRef = React.useRef(false)
   const inflightRef = React.useRef<Promise<unknown> | null>(null)
-  const lastRef = React.useRef(JSON.stringify(form))
+  // 标记跟着表单一起比、一起存（同 web）：改了 AI 填的字段，「已核对」要落到服务端，网页端打开才不再标
+  const lastRef = React.useRef(JSON.stringify([form, aiFilled]))
   React.useEffect(() => {
     if (!enabled) return
-    const raw = JSON.stringify(form)
+    const raw = JSON.stringify([form, aiFilled])
     if (raw === lastRef.current) return
     const h = setTimeout(async () => {
       if (stoppedRef.current) return
@@ -388,7 +427,7 @@ function useDraftAutosave(code: string, form: FormData, enabled: boolean) {
       try {
         // 全清空了：删草稿而不是存一份空的（否则下次打开是「已恢复你没提交的内容」+ 一张白表）
         const blank = Object.values(form).every(isEmpty)
-        await (blank ? removeDraft(code) : saveDraft(code, form))
+        await (blank ? removeDraft(code) : saveDraft(code, form, aiFilled))
         lastRef.current = raw
         void invalidateDraftList(qc)
         setSavedAt(new Date().toISOString())
@@ -401,7 +440,7 @@ function useDraftAutosave(code: string, form: FormData, enabled: boolean) {
       }
     }, 1500)
     return () => clearTimeout(h)
-  }, [code, form, enabled, qc])
+  }, [code, form, aiFilled, enabled, qc])
   return {
     status,
     savedAt,

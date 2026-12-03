@@ -1,4 +1,4 @@
-import { BrowserWindow, shell } from "electron"
+import { app, BrowserWindow, shell } from "electron"
 import fs from "node:fs"
 import path from "node:path"
 import { externalUrl } from "@admin/platform/desktop/http-url"
@@ -6,8 +6,11 @@ import { externalUrl } from "@admin/platform/desktop/http-url"
 import { readConfig } from "./config"
 import { APP_ORIGIN } from "./protocol"
 
-/** 开发时由 scripts/dev.mjs 注入,指向 apps/web 的 vite dev server */
-export const DEV_SERVER_URL = process.env.DESKTOP_DEV_SERVER_URL
+/**
+ * 开发时由 scripts/dev.mjs 注入,指向 apps/web 的 vite dev server。
+ * 正式包只加载打进去的前端(`app://local`),不读这个环境变量。
+ */
+export const DEV_SERVER_URL = app.isPackaged ? undefined : process.env.DESKTOP_DEV_SERVER_URL
 
 /**
  * 生产环境的 Windows 安装包不需要这个 —— electron-builder 打包时已经把

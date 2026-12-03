@@ -9,8 +9,9 @@
  * `apk` 写**文件名**，App 按清单所在目录解析 —— 清单和 APK 拷到自己服务器上原样能用。
  */
 import { createHash } from "node:crypto"
-import { readFileSync, statSync, writeFileSync } from "node:fs"
+import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$/
 
@@ -49,7 +50,23 @@ export function manifest(version, apkPath) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/**
+ * 「是被直接执行的，不是被 import 的」。
+ *
+ * 🔴 不能写成 `import.meta.url === \`file://${process.argv[1]}\``：`import.meta.url` 是**百分号编码**过的
+ * （空格 → `%20`、中文 → `%E4…`）、符号链接已解析成真实路径、Windows 上是 `file:///C:/…`，而 `argv[1]` 都不是 ——
+ * 对不上就整段不执行，**退出码 0、零输出**。发版那一步于是不写 `app.json`、`--manifest` 吐出空文件，job 照样绿（#496）。
+ */
+function isMain() {
+  if (!process.argv[1]) return false
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+  } catch {
+    return false
+  }
+}
+
+if (isMain()) {
   try {
     const args = process.argv.slice(2)
     if (args[0] === "--manifest") {
