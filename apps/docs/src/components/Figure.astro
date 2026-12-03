@@ -1,0 +1,40 @@
+---
+/**
+ * 一张画好的图（PNG / JPG / SVG 文件），原样放进正文，可带图注。
+ *
+ * 和 `DiagramFlow` 那批组件是两条路：那些从 `src/data/*.ts` 的数据画、文字走 props，中英文各一份；
+ * 这里放的是作者自己画好的成品，**中英文页面用同一张，不做翻译**。图放在 `src/assets/figures/`，
+ * 页面里 import 进来传给 `src`（构建时会出多个宽度的 webp，2 倍屏也清楚）。
+ *
+ * 图通常是浅色底画的，深色主题下也垫一块白底，不然边缘和透明处会糊在深色背景里。
+ */
+import { Image } from 'astro:assets'
+
+interface Props {
+  src: ImageMetadata
+  alt: string
+}
+const { src, alt } = Astro.props
+const WIDTHS = [800, 1200, 1600, 2400].filter((w) => w <= src.width)
+if (!WIDTHS.includes(src.width)) WIDTHS.push(src.width)
+---
+
+<figure class="figure not-content">
+  <div class="figure-frame">
+    <Image src={src} alt={alt} widths={WIDTHS} sizes="(min-width: 72rem) 68rem, 100vw" quality={90} loading="lazy" />
+  </div>
+  {Astro.slots.has('default') && <figcaption><slot /></figcaption>}
+</figure>
+
+<style is:global>
+  .figure { margin: 1.5rem 0 }
+  .figure-frame {
+    overflow: hidden;
+    border-radius: 0.75rem;
+    background: #fff;
+    box-shadow: 0 0 0 1px var(--brand-ring);
+  }
+  .figure-frame img { display: block; width: 100%; height: auto }
+  .figure figcaption { margin-top: 0.75rem; text-align: center; font-size: var(--fs-sm); color: var(--sl-color-gray-3) }
+  .figure figcaption p { margin: 0 }
+</style>
