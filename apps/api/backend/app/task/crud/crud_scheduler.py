@@ -50,8 +50,19 @@ class CRUDTaskScheduler(DataScopedCRUD[TaskScheduler]):
         TaskScheduler.touch_last_update_after_commit(db)
         return created
 
-    async def update(self, db: AsyncSession, pk: int, obj: UpdateTaskSchedulerParam) -> int:
-        count = await self.update_model_by_column(db, obj, id=pk, deleted=0)
+    async def update(
+        self,
+        db: AsyncSession,
+        pk: int,
+        obj: UpdateTaskSchedulerParam,
+        *,
+        rearm: bool = False,
+    ) -> int:
+        data = obj.model_dump(exclude_unset=True)  # 同 crud-plus 对 schema 的默认处理
+        if rearm:
+            # 见 `TaskSchedulerService._rearms`：one_off 的退役判据读的是累计计数，重新武装就是把它清零
+            data['total_run_count'] = 0
+        count = await self.update_model_by_column(db, data, id=pk, deleted=0)
         TaskScheduler.touch_last_update_after_commit(db)
         return count
 
@@ -60,8 +71,13 @@ class CRUDTaskScheduler(DataScopedCRUD[TaskScheduler]):
         db: AsyncSession,
         pk: int,
         enabled: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+        *,
+        rearm: bool = False,
     ) -> int:
-        count = await self.update_model_by_column(db, {'enabled': enabled}, id=pk, deleted=0)
+        data: dict[str, object] = {'enabled': enabled}
+        if rearm:
+            data['total_run_count'] = 0
+        count = await self.update_model_by_column(db, data, id=pk, deleted=0)
         TaskScheduler.touch_last_update_after_commit(db)
         return count
 

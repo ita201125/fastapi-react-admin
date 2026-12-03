@@ -445,6 +445,22 @@ def test_list_filters(client: TestClient, token_headers: dict[str, str], uploade
     assert uploaded['id'] not in [i['id'] for i in as_image.json()['data']['items']]
 
 
+def test_list_time_range(client: TestClient, token_headers: dict[str, str], uploaded: dict) -> None:
+    """🔴 #493：`start_time` / `end_time` 原来声明成 str，原样绑到 `TimeZone` 列上 —— 带了就 500。"""
+    base = {'page': 1, 'size': 20}
+    around = client.get(
+        FILES,
+        headers=token_headers,
+        params={**base, 'start_time': '2000-01-01T00:00:00Z', 'end_time': '2999-01-01T00:00:00Z'},
+    )
+    assert around.status_code == 200, around.text
+    assert uploaded['id'] in [i['id'] for i in around.json()['data']['items']]
+
+    future = client.get(FILES, headers=token_headers, params={**base, 'start_time': '2999-01-01 00:00:00'})
+    assert future.status_code == 200, future.text
+    assert uploaded['id'] not in [i['id'] for i in future.json()['data']['items']]
+
+
 def test_statistics_shape(client: TestClient, token_headers: dict[str, str], uploaded: dict) -> None:
     data = client.get(f'{FILES}/statistics', headers=token_headers).json()['data']
     assert data['total_count'] >= 1

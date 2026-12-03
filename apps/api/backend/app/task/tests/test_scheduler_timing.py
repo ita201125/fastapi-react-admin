@@ -245,6 +245,51 @@ def test_one_off_fires_only_once(db):
     assert s.fired_ours() == ['timing-只跑一次'], 'one_off 触发了第二次'
 
 
+def test_sync_does_not_undo_a_reset_run_count(db):
+    """🔴 #493：用户在接口上把计数清零（「再跑一次」），beat 的 `sync()` 不能在重载前把内存里的旧计数写回去。
+
+    原来 `total_run_count` 只有 beat 写，`sync()` 无条件回写是安全的；现在用户也能写它，两边会互相覆盖：
+    Redis 不可用时变更标记打不上，要等 300 秒的定时重读，而 `sync_every` 只有 180 秒 —— 清零大概率白做。
+    变异：去掉 `sync()` 的 `last_run_time <` 条件 → 红。
+    """
+    pk = insert(db, name='timing-清零不被覆盖', last_run='overdue')
+    s = CapturingScheduler(app=celery_app)
+    s.tick_until_idle()
+    assert s.fired_ours() == ['timing-清零不被覆盖']
+
+    with db() as sess:
+        sess.execute(
+            TaskScheduler.__table__
+            .update()
+            .where(TaskScheduler.id == pk)
+            .values(total_run_count=0, one_off=True, updated_time=TaskScheduler.updated_time)
+        )
+        sess.commit()
+    s.sync()
+    with db() as sess:
+        count = sess.execute(select(TaskScheduler.total_run_count).where(TaskScheduler.id == pk)).scalar_one()
+    assert count == 0, f'sync() 把内存里的旧计数写回去了：{count}'
+
+
+def test_sync_backfills_when_persist_failed(db, monkeypatch):
+    """反方向：`_persist` 失败（库里的触发记录比内存旧）时，`sync()` 必须补写 —— 条件不能把这条路也堵死。
+    变异：`sync()` 的条件改成恒不成立 → 红。
+    """
+    pk = insert(db, name='timing-持久化失败兜底', last_run='overdue')
+    s = CapturingScheduler(app=celery_app)
+    monkeypatch.setattr(sched_mod.ModelEntry, '_persist', lambda self: None)
+    s.tick_until_idle()
+    assert s.fired_ours() == ['timing-持久化失败兜底']
+    with db() as sess:
+        before = sess.execute(select(TaskScheduler.total_run_count).where(TaskScheduler.id == pk)).scalar_one()
+    assert before == 0, '前置：_persist 被顶掉，库里应该还没记上这次触发'
+
+    s.sync()
+    with db() as sess:
+        after = sess.execute(select(TaskScheduler.total_run_count).where(TaskScheduler.id == pk)).scalar_one()
+    assert after == 1, f'sync() 没有补写触发计数：{after}'
+
+
 def test_soft_deleted_row_is_not_scheduled(db):
     """软删的调度不能还在跑。
 

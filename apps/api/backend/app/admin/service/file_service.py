@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
 from typing import Any
 
 import anyio
@@ -129,8 +130,8 @@ class FileService:
         type: str | None,
         ext: str | None,
         created_by: int | None,
-        start_time: str | None,
-        end_time: str | None,
+        start_time: datetime | None,
+        end_time: datetime | None,
     ) -> dict[str, Any]:
         """
         获取文件列表

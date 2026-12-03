@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Path, Query, Request, UploadFile
@@ -150,8 +151,9 @@ async def put_multipart_part(
     ],
 )
 async def complete_multipart(
-    request: Request, db: CurrentSessionTransaction, upload_id: Annotated[str, Path(description='会话 ID')]
+    request: Request, db: CurrentSession, upload_id: Annotated[str, Path(description='会话 ID')]
 ) -> ResponseSchemaModel[GetFileDetail]:
+    # 不用 `CurrentSessionTransaction`：service 要先提交、再删分片和会话（#493）
     obj = await multipart_service.complete(db=db, upload_id=upload_id, user_id=request.user.id)
     return response_base.success(data=obj)
 
@@ -186,8 +188,8 @@ async def get_files_paginated(
     type: Annotated[FileType | None, Query(description='文件分类')] = None,
     ext: Annotated[str | None, Query(description='扩展名')] = None,
     created_by: Annotated[int | None, Query(description='上传人 ID')] = None,
-    start_time: Annotated[str | None, Query(description='上传时间起')] = None,
-    end_time: Annotated[str | None, Query(description='上传时间止')] = None,
+    start_time: Annotated[datetime | None, Query(description='上传时间起')] = None,
+    end_time: Annotated[datetime | None, Query(description='上传时间止')] = None,
 ) -> ResponseSchemaModel[PageData[GetFileDetail]]:
     page_data = await file_service.get_list(
         db=db,
