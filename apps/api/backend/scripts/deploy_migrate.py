@@ -13,7 +13,7 @@
 |---|---|---|
 | 一张业务表都没有（**有没有版本表都算空库**） | 退出 2，指向 `--init` | 建表 + 种子 + 改密 + stamp head |
 | 有业务表、有 `alembic_version` | `alembic upgrade head` | 拒绝：库已经初始化过 |
-| 有业务表、没有 `alembic_version` | 退出 2，不替人猜版本（没有 admin 行 = init 半途而废） | 拒绝：永远不 drop |
+| 有业务表、没有 `alembic_version` | 退出 2，不替人猜版本（sys_user 一行都没有 = init 半途而废） | 拒绝：永远不 drop |
 
 🔴 **「空」按业务表算，不按 `alembic_version` 算**（#502 评审）。照旧文档在空库上跑过一次 `alembic upgrade head` 的库，
 `transaction_per_migration` 让前两条（空基线 + 全程容错的注释同步）已经提交，库里**只有** `alembic_version`
@@ -40,6 +40,7 @@ from typing import Literal
 import cappa
 
 from sqlalchemy import inspect
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from backend.common.model import MappedBase
 from backend.core.path_conf import BASE_PATH
@@ -64,21 +65,28 @@ def classify(table_names: set[str]) -> State:
     return 'unversioned'
 
 
-async def read_state() -> tuple[State, bool]:
-    """返回（状态，有没有 admin 行）。admin 行只在 unversioned 时用来区分「init 中途失败」"""
+async def has_any_user(conn: AsyncConnection) -> bool:
     from sqlalchemy import text
 
+    return bool(await conn.scalar(text('SELECT COUNT(*) FROM sys_user')))
+
+
+async def read_state() -> tuple[State, bool]:
+    """返回（状态，sys_user 里有没有行）。只在 unversioned 时用来区分「init 中途失败」
+
+    按「一个账号都没有」判，不按「有没有叫 admin 的账号」：真实的旧库里 admin 可能早被改名或删掉，
+    按 admin 判会把它当成半成品、提示人删表（#502 复审）。init 半途而废的库，种子没灌进去，sys_user 是空的
+    """
     from backend.database.db import async_engine
 
-    has_admin = False
+    has_users = False
     async with async_engine.connect() as conn:
         names = await conn.run_sync(lambda c: set(inspect(c).get_table_names()))
         state = classify(names)
         if state == 'unversioned' and 'sys_user' in names:
-            count = await conn.scalar(text("SELECT COUNT(*) FROM sys_user WHERE username = 'admin'"))
-            has_admin = bool(count)
+            has_users = await has_any_user(conn)
     await async_engine.dispose()
-    return state, has_admin
+    return state, has_users
 
 
 def upgrade_head() -> int:
@@ -106,10 +114,26 @@ def obtain_admin_password() -> str | None:
         print('两次输入不一致，重来', file=sys.stderr)
 
 
+def stamp_head() -> None:
+    """把刚建好的库标到 head —— 和 `cli._stamp_alembic_head` 一样，只多一个 `purge=True`
+
+    🔴 空库判据只看业务表，`alembic_version` 里可能躺着一行**本地脚本不认识**的版本号（别的分支升过）。
+    不带 purge 的 stamp 要先解析那一行，`Can't locate revision` 失败 —— 那时表和种子已经提交了，
+    留下的就是「有业务表、没有可用版本号」的坏库（#502 复审）。purge 先清空版本表再写 head。
+    `fba init` 那条不动：它前面是 `drop_all`，不会遇到这种库。
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(BASE_PATH / 'alembic.ini'))
+    cfg.set_main_option('script_location', str(BASE_PATH / 'alembic'))
+    command.stamp(cfg, 'head', purge=True)
+
+
 async def first_install() -> None:
     from starlette.concurrency import run_in_threadpool
 
-    from backend.cli import _stamp_alembic_head, initialize_database, snowflake_node
+    from backend.cli import initialize_database, snowflake_node
     from backend.database.db import async_db_session
     from backend.database.redis import redis_client
 
@@ -120,7 +144,7 @@ async def first_install() -> None:
     finally:
         await redis_client.aclose()
     # 必须在事务提交之后、事件循环之外（cli._stamp_alembic_head 的说明）
-    await run_in_threadpool(_stamp_alembic_head)
+    await run_in_threadpool(stamp_head)
     print('已把新库标记到迁移 head', file=sys.stderr)
 
 
@@ -131,16 +155,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    state, has_admin = asyncio.run(read_state())
+    state, has_users = asyncio.run(read_state())
 
     if not args.init:
         if state == 'versioned':
             return upgrade_head()
         if state == 'empty':
             print(f'✗ 数据库里一张业务表都没有：这是一个新库，迁移不能在空库上跑。\n{_INIT_HINT}', file=sys.stderr)
-        elif not has_admin:
+        elif not has_users:
             print(
-                '✗ 数据库里有业务表，但没有 alembic_version，也没有 admin 账号：像是 init 中途失败留下的半成品。\n'
+                '✗ 数据库里有业务表，但没有 alembic_version，账号表也是空的：像 init 中途失败留下的半成品。\n'
                 '  确认里面没有要留的数据后，删掉这些表（或整个库重建），再跑一次 bash prod.sh init。',
                 file=sys.stderr,
             )

@@ -120,9 +120,9 @@ def plan(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """把真正碰库的三件事换成记录：读状态 / 升级 / 首次安装"""
     done: list[str] = []
 
-    def use_state(state: str, *, has_admin: bool = False) -> None:
+    def use_state(state: str, *, has_users: bool = False) -> None:
         async def read_state() -> tuple[str, bool]:  # ruff:ignore[unused-async] —— 替身要能被 await
-            return state, has_admin
+            return state, has_users
 
         monkeypatch.setattr(deploy_migrate, 'read_state', read_state)
 
@@ -159,15 +159,15 @@ def test_deploy_refuses_to_migrate_a_database_it_cannot_place(
         assert 'prod.sh init' in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(('has_admin', 'says'), [(False, 'init 中途失败'), (True, 'alembic stamp')])
+@pytest.mark.parametrize(('has_users', 'says'), [(False, 'init 中途失败'), (True, 'alembic stamp')])
 def test_unversioned_hint_tells_a_half_finished_init_apart(
     plan: list[str],
-    has_admin: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
+    has_users: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     says: str,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """有业务表、没版本表：没有 admin 行是 init 半途而废（该清表重跑），有 admin 行才是「不知道在哪个版本」"""
-    deploy_migrate.use_state('unversioned', has_admin=has_admin)
+    """有业务表、没版本表：sys_user 一行都没有是 init 半途而废（该清表重跑），有账号才是「不知道在哪个版本」"""
+    deploy_migrate.use_state('unversioned', has_users=has_users)
     assert deploy_migrate.main([]) == deploy_migrate.EXIT_NEEDS_INIT
     err = capsys.readouterr().err
     assert says in err
@@ -230,6 +230,41 @@ def test_ctrl_c_at_the_password_prompt_leaves_the_database_untouched(
     deploy_migrate.use_state('empty')
     assert deploy_migrate.main(['--init']) == 130
     assert plan == []
+
+
+def _users_on_test_db(prepare: str | None) -> bool:
+    async def scenario() -> bool:
+        engine = create_database_async_engine(get_database_url(unittest=True))
+        try:
+            async with engine.connect() as conn:
+                trans = await conn.begin()
+                try:
+                    if prepare:
+                        await conn.execute(text(prepare))
+                    return await deploy_migrate.has_any_user(conn)
+                finally:
+                    await trans.rollback()
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(scenario())
+
+
+def test_half_finished_init_is_judged_by_an_empty_user_table_not_by_the_admin_row() -> None:
+    """🔴 真实旧库里 admin 可能被改名 / 删掉，按 admin 判会把它当成半成品、叫人删表（#502 复审）"""
+    assert _users_on_test_db(None) is True
+    assert _users_on_test_db("UPDATE sys_user SET username = 'renamed_admin' WHERE username = 'admin'") is True
+    assert _users_on_test_db("DELETE FROM sys_user WHERE username = 'admin'") is True
+    assert _users_on_test_db('DELETE FROM sys_user') is False
+
+
+def test_deploy_stamp_purges_an_unknown_version_row() -> None:
+    """空库判据只看业务表，版本表里可能有一行本地不认识的版本号；不 purge 的 stamp 会在表和种子都提交之后失败"""
+    import inspect
+
+    src = inspect.getsource(deploy_migrate.stamp_head)
+    assert "command.stamp(cfg, 'head', purge=True)" in src
+    assert 'stamp_head' in inspect.getsource(deploy_migrate.first_install)
 
 
 def test_first_install_never_drops() -> None:

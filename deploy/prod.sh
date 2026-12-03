@@ -95,6 +95,9 @@ dotenv_get() {
   line=$(grep -E "^[[:space:]]*${key}[[:space:]]*=" "$project_dir/.env" | tail -n1) || return 1
   line=${line#*=}
   line=${line%%[[:space:]]#*}
+  # 去首尾空白：compose 读 `FBA_WEB_PORT= 8080` / `8080 ` 照收，这里不去的话 check_web_port 会把它当成「不是端口」拒掉
+  line=${line#"${line%%[![:space:]]*}"}
+  line=${line%"${line##*[![:space:]]}"}
   line=${line%\"}
   line=${line#\"}
   line=${line%\'}
@@ -491,11 +494,24 @@ cmd_up() {
   check_web_port
   check_image_names
   # 🔴 migrate 失败时 compose 只打一句「migrate didn't complete successfully: exit 2」，
-  # 看不到它自己说的原因（空库 → 先跑 init）。失败就把 migrate 的最后几行日志带出来
+  # 看不到它自己说的原因（空库 → 先跑 init）。所以失败时先看 migrate 的退出码：
+  # 非 0 才贴它的日志、提 init；它成功了（或者根本没起来，比如镜像拉不到）就列出各容器状态，
+  # 别让人去查一个没出问题的迁移
   if ! dc up -d; then
-    dc logs --no-log-prefix --tail 30 migrate >&2 || true
-    fail "启动失败。上面附了 migrate 的最后输出（迁移没过时原因在那里；空库首次安装先跑 bash prod.sh init）" \
-      "看全部日志：bash prod.sh logs"
+    local migrate_code
+    migrate_code=$(dc ps -a --format '{{.ExitCode}}' migrate 2>/dev/null | head -n1 || true)
+    case $migrate_code in
+      '' | 0)
+        dc ps -a >&2 || true
+        fail "启动失败，但不是迁移的问题（migrate 退出码：${migrate_code:-没有这个容器}）" \
+          "看上面哪个服务不是 running / healthy，再 bash prod.sh logs 查它"
+        ;;
+      *)
+        dc logs --no-log-prefix --tail 30 migrate >&2 || true
+        fail "迁移没过（migrate 退出码 $migrate_code），原因在上面那几行；空库首次安装先跑 bash prod.sh init" \
+          "看全部日志：bash prod.sh logs"
+        ;;
+    esac
   fi
   probe_after_up
 }

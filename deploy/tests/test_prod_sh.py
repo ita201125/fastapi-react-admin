@@ -237,7 +237,7 @@ class ProdShTest(unittest.TestCase):
         self.assertIn('verify_deployed_commit "$base" "$status_body"', probe)
         src = PROD_SH.read_text(encoding='utf-8')
         self.assertRegex(src, r'(?s)\n  up\)\n[^;]*cmd_up\n')
-        self.assertRegex(src, r'(?s)\ncmd_up\(\) \{\n[^}]*probe_after_up\n\}')
+        self.assertRegex(src, r'(?s)\ncmd_up\(\) \{\n.*?\n  probe_after_up\n\}\n')
         self.assertRegex(src, r'(?s)\n  build\)\n\s+GIT_SHA=\$\(build_commit\)\n\s+export GIT_SHA\n')
 
 
@@ -315,20 +315,65 @@ class WebPortTest(unittest.TestCase):
         compose = (REPO / 'docker-compose.prod.yml').read_text(encoding='utf-8')
         self.assertIn('"${FBA_WEB_BIND:+${FBA_WEB_BIND}:}${FBA_WEB_PORT:-80}:80"', compose)
 
-    def test_a_failed_up_shows_why_migrate_stopped(self) -> None:
-        """🔴 compose 只说 migrate exit 2，看不到「先跑 init」；up 失败要把 migrate 的最后输出带出来"""
+    def run_up(self, migrate_exit: str) -> subprocess.CompletedProcess[str]:
+        """`dc up -d` 失败；`dc ps -a --format … migrate` 回 T_MIG（空 = 没有这个容器）"""
         script = (
             WEB_HARNESS
             + 'check_web_port() { :; }\ncheck_image_names() { :; }\nprobe_after_up() { echo PROBED; }\n'
-            + 'dc() { case $1 in up) echo "migrate exit 2" >&2; return 1 ;; logs) echo "MIGRATE-LOG: $*" ;; esac; }\n'
+            + 'dc() { case "$1 $2" in "up -d") echo "compose: up failed" >&2; return 1 ;;'
+            + ' "logs --no-log-prefix") echo "MIGRATE-LOG: $*" ;;'
+            + ' "ps -a") if [ "${3-}" = --format ]; then [ -z "$T_MIG" ] || echo "$T_MIG"; else echo "PS-TABLE"; fi ;; esac; }\n'
             + functions('cmd_up')
             + '\ncmd_up\n'
         )
-        r = self.bash(script, {'T_URLS': '/dev/null'})
+        return self.bash(script, {'T_URLS': '/dev/null', 'T_MIG': migrate_exit})
+
+    def test_a_failed_migrate_shows_why_it_stopped(self) -> None:
+        """🔴 compose 只说 migrate exit 2，看不到「先跑 init」；migrate 没过时要把它的最后输出带出来"""
+        r = self.run_up('2')
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn('MIGRATE-LOG: logs --no-log-prefix --tail 30 migrate', r.stderr)
-        self.assertIn('FAIL: 启动失败', r.stdout)
+        self.assertIn('FAIL: 迁移没过（migrate 退出码 2）', r.stdout)
         self.assertNotIn('PROBED', r.stdout)
+
+    def test_other_failures_do_not_blame_migrate(self) -> None:
+        """migrate 成功了、别的服务没起来（或者 migrate 根本没起来）：不贴它的日志、不提 init，列出各容器状态（复审）"""
+        for code in ('0', ''):
+            with self.subTest(migrate_exit=code or '没有容器'):
+                r = self.run_up(code)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('PS-TABLE', r.stderr)
+                self.assertNotIn('MIGRATE-LOG', r.stdout + r.stderr)
+                self.assertNotIn('init', r.stdout)
+                self.assertIn('不是迁移的问题', r.stdout)
+
+    def test_dotenv_values_are_trimmed_like_compose_does(self) -> None:
+        """`FBA_WEB_PORT= 8080` / `8080 ` compose 照收；这里不去空白的话 check_web_port 把它当成「不是端口」（复审）"""
+        project = Path(self.tmp.name)
+        cases = {
+            'FBA_WEB_PORT= 8080': '[8080]',
+            'FBA_WEB_PORT=8080 ': '[8080]',
+            'FBA_WEB_PORT=\t8080\t': '[8080]',
+            'FBA_WEB_PORT = "8080" ': '[8080]',
+            "FBA_WEB_PORT=' 8080'": '[ 8080]',  # 引号里的空白是值的一部分，不动
+            'FBA_WEB_PORT=8080 # 宝塔占了 80': '[8080]',
+        }
+        for line, want in cases.items():
+            with self.subTest(line=line):
+                (project / '.env').write_text(line + '\n', encoding='utf-8')
+                script = f'set -euo pipefail\nproject_dir={project.as_posix()}\n' + functions('dotenv_get')
+                script += '\nprintf "[%s]\\n" "$(dotenv_get FBA_WEB_PORT)"\n'
+                self.assertEqual(self.bash(script, {}).stdout.strip(), want)
+        # 接到 check_web_port 上：带空白的纯端口不再被拒
+        (project / '.env').write_text('FBA_WEB_PORT= 8080 \n', encoding='utf-8')
+        script = (
+            'set -euo pipefail\n'
+            f'project_dir={project.as_posix()}\n'
+            "fail() { printf 'FAIL: %s\\n' \"$1\"; exit 1; }\nwarn() { :; }\n"
+            + functions('dotenv_get', 'setting', 'check_web_port')
+            + '\ncheck_web_port && echo accepted\n'
+        )
+        self.assertIn('accepted', self.bash(script, {}).stdout)
 
     def test_stale_image_name_on_latest_is_refused_but_rollback_tags_pass(self) -> None:
         """🔴 `fba-*` 从 1.2.x 起不再推：照旧名字拉 latest 永远停在旧版本，不报错（#492）"""

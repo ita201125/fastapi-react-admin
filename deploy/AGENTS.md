@@ -468,7 +468,7 @@ nginx 的 `expires` 对 200 **和 302** 都生效，而且是**替换**上游的
 
 **症状**：新库 `prod.sh pull && up`，migrate 退出非零，整站不起。**根因**：migrate 只跑 `alembic upgrade head`，迁移链不能从 base 重放（[`alembic` 分册](../apps/api/backend/alembic/AGENTS.md)），文档又没有初始化那一步。
 **修法**：migrate 改跑 `backend/scripts/deploy_migrate.py`：有业务表、有 `alembic_version` 照旧升级；一张业务表都没有就退出码 2、提示 `prod.sh init`；
-有业务表没版本表也退出 2，不替人猜（没有 admin 行时另说一句「像 init 半途而废，清表重跑」）。`prod.sh init`（= `deploy_migrate --init`）只在空库上 create_all + 种子 + 改 admin 密码 + stamp head，**库里有业务表就拒绝、永远不 drop**。
+有业务表没版本表也退出 2，不替人猜（`sys_user` 一行都没有时另说一句「像 init 半途而废，清表重跑」—— 按 admin 行判会把改过名的真实旧库当成半成品）。`prod.sh init`（= `deploy_migrate --init`）只在空库上 create_all + 种子 + 改 admin 密码 + `stamp head --purge`（版本表里可能有本地不认识的版本号，不 purge 就在表和种子提交之后才失败），**库里有业务表就拒绝、永远不 drop**。
 compose 里「镜像没有这个脚本就退回裸 `alembic upgrade head`」是给回滚留的：新 compose 配 #492 之前的旧镜像照样能起。
 
 评审（#502）补的三条，都是「顺序 / 判据」：
@@ -476,7 +476,7 @@ compose 里「镜像没有这个脚本就退回裸 `alembic upgrade head`」是�
   （空基线、全程容错的注释同步）已经提交，库里**只有**一张版本表、停在 `c0000000comments`。第一版按版本表判成「已初始化」：up 照旧
   `NoSuchTableError` 退出 1、没有提示，`init` 又说初始化过了 —— 两头都走不通。`--init` 最后的 stamp 会把那行旧版本号覆盖到 head
 - 🔴 **交互输入密码要在建表之前问完**（两次确认）：原来 `fba init` 的交互是建表灌种子之后才问，MySQL 的 DDL 不进事务，那时 Ctrl-C 就是半成品库
-- **`up` 失败时把 migrate 最后 30 行日志带出来**（`cmd_up`）：compose 自己只打 `service "migrate" didn't complete successfully: exit 2`，看不到「先跑 init」
+- **`up` 失败时先看 migrate 的退出码**（`cmd_up`，`dc ps -a --format '{{.ExitCode}}' migrate`）：非 0 才贴它最后 30 行日志、提 init —— compose 自己只打 `service "migrate" didn't complete successfully: exit 2`；0 或没这个容器就列 `dc ps -a`，不让人去查一个没出问题的迁移（复审）。`.env` 的值去首尾空白，和 compose 一致（`FBA_WEB_PORT= 8080` compose 照收）
 
 **实测证据**（2026-12-03，本机 PostgreSQL 专属库 + 一次性 Redis，用完已删）：
 - 修前空库 `alembic upgrade head` → 跑到 `d0000000usertz` 报 `NoSuchTableError: sys_user`；库里留下 `alembic_version = c0000000comments`、没有别的表
@@ -484,7 +484,7 @@ compose 里「镜像没有这个脚本就退回裸 `alembic upgrade head`」是�
   - 空库：`compose run migrate` 退出 2 并提示 → 真 `prod.sh init` 成功（admin 启用、test 停用、版本 = head、60 张表）→ `compose up api` 里 migrate 退出 0、api 以 prod 启动 `/health/ready` 200 → 再 `init` 拒绝、退出 1
   - 空库上真 `bash prod.sh up`：输出里先是 compose 那句 `exit 2`，接着是 migrate 的「一张业务表都没有 … 先跑 init」，最后 `✗ 启动失败`、退出 1
   - 容器里用旧命令 `alembic upgrade head` 把库弄成「只有版本表」→ migrate 退出 2 并提示 → `prod.sh init` 成功，`stamp_revision c0000000comments -> head` → migrate 退出 0
-- 伪终端里跑 `--init`（不设环境变量）：在第一次密码提示处按 Ctrl-C → 退出 130、库里 0 张表；正常输两次 → 先问完才出现「建表」、admin 的 hash 能验过输入的那个密码
+- 伪终端里跑 `--init`（不设环境变量）：在第一次密码提示处按 Ctrl-C → 退出 130、库里 0 张表；正常输两次 → 先问完才出现「建表」、admin 的 hash 能验过输入的那个密码。复审两条：版本表里只有一行 `zz_from_newer_image` 的库上 `--init`，不 purge → 种子提交后 `Can't locate revision`、退出 1、留下 60 张表没版本号；purge → 退出 0、版本 = head。admin 改名后提示是「不替你猜版本」，清空 `sys_user` 后才是「半成品」
 - CI 的「首次安装（空库，照部署文档）」本地按 `bash -e` 跑过，把判定改回「有版本表就算已初始化」→ 红在第二次 `test "$code" = 2`；`test_schema_bootstrap.py` 变异 4 处各红一条
 - ⚠️ **没验的**：真 `Dockerfile.prod` 镜像（本机 apt 源拉不下来，构建卡在装 gcc 那一步）、SQL Server / MySQL 上的 `--init`
 
@@ -497,4 +497,4 @@ compose 里「镜像没有这个脚本就退回裸 `alembic upgrade head`」是�
 🔴 **默认不能写成 `${FBA_WEB_BIND:-0.0.0.0}`**（第一版就是，#502 评审）：原来的 `"80:80"` 不带地址，IPv4 和 IPv6 都听；显式 `0.0.0.0` 只剩 IPv4，
 而旧写法 `127.0.0.1:8080` 会拼成三段 —— 「默认行为不变」和「旧配置照常」两句都不成立。
 **实测证据**：`docker compose config` 四种输入：不设 → 无 `host_ip`、`published: "80"`（和原来一样）；`BIND=127.0.0.1 PORT=8080` 和旧写法 `PORT=127.0.0.1:8080` 都是 `host_ip: 127.0.0.1` / `8080`；只设 `PORT=8080` → 无 `host_ip`。`test_prod_sh.py` 的 `WebPortTest`（9 种探活地址 · 纯端口 / 旧写法 / 两个都写 / 坏值 ·
-compose 那一行 · up 失败带日志），变异 4 处（不拆旧写法 · 拒绝旧写法 · 不带日志 · 默认写回 0.0.0.0）各自红。
+compose 那一行 · up 失败分迁移 / 非迁移 · `.env` 去空白），变异 6 处（不拆旧写法 · 拒绝旧写法 · 不带日志 · 默认写回 0.0.0.0 · 不看退出码 · 不去空白）各自红。真 compose（迷你项目）上 `ps -a --format '{{.ExitCode}}'`：migrate 退出 2 → `2`、成功但 api 起不来 → `0`、没有容器 → 空。
