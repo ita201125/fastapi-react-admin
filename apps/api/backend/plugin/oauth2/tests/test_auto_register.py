@@ -152,3 +152,43 @@ def test_binding_to_a_deleted_user_is_403_not_500() -> None:
             await _login_as_stranger(db, sid)
 
     _in_rolled_back_session(body)
+
+
+class _RegisteredError(Exception):
+    """建号之后的第一步（查锁定状态）抛它：后面开会话要真请求 / Redis"""
+
+
+def test_auto_register_without_a_nickname_falls_back_to_the_username(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#498：没填 profile name 的 GitHub 账号 `name` 是 None，原来原样写进非空的 `sys_user.nickname` → 500"""
+    from backend.plugin.oauth2.service import oauth2_service as oauth2_service_module
+
+    monkeypatch.setattr(settings, 'OAUTH2_AUTO_REGISTER', True)
+    sid = uuid.uuid4().hex
+
+    async def stop_here(user_id: int, _status: int) -> None:  # ruff:ignore[unused-async]
+        raise _RegisteredError(user_id)
+
+    monkeypatch.setattr(oauth2_service_module.password_security_service, 'peek_lock_reason', stop_here)
+
+    async def body(db: Any) -> None:
+        role_code = await db.scalar(select(Role.code).where(Role.status == 1, Role.deleted == 0).limit(1))
+        assert role_code, '先断言「有」：测试库里要有启用的角色'
+        monkeypatch.setattr(settings, 'OAUTH2_AUTO_REGISTER_ROLE', role_code)
+        with pytest.raises(_RegisteredError) as registered:
+            await oauth2_service.login(
+                db=db,
+                request=None,  # type: ignore[arg-type]
+                response=None,  # type: ignore[arg-type]
+                background_tasks=None,  # type: ignore[arg-type]
+                sid=sid,
+                source=UserSocialType.github,
+                username=f'gh_{sid[:8]}',
+                nickname=None,
+                email=None,
+            )
+        username, nickname = (
+            await db.execute(select(User.username, User.nickname).where(User.id == registered.value.args[0]))
+        ).one()
+        assert nickname == username
+
+    _in_rolled_back_session(body)

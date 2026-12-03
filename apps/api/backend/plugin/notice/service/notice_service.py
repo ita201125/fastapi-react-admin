@@ -1,6 +1,7 @@
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from html.parser import HTMLParser
+from itertools import batched
 from typing import Any
 
 from sqlalchemy import Row, and_, false, func, select
@@ -30,7 +31,7 @@ from backend.plugin.notice.schema.notice import CreateNoticeParam, DeleteNoticeP
 from backend.plugin.notification.audience import Viewer, audience_user_clause, normalize_audience
 from backend.plugin.notification.crud.crud_audience import notification_audience_dao
 from backend.plugin.notification.crud.crud_notification import notification_dao
-from backend.plugin.notification.enums import AudienceKind
+from backend.plugin.notification.enums import IN_BATCH, AudienceKind
 from backend.plugin.notification.model import NotificationRead
 from backend.plugin.notification.service.notification_service import (
     notification_service,
@@ -331,7 +332,9 @@ async def _check_audience_targets(db: AsyncSession, entries: Sequence[tuple[str,
         ids = by_kind.get(kind)
         if not ids:
             continue
-        found = set((await db.scalars(select(model.id).where(model.id.in_(sorted(ids)), model.deleted == 0))).all())
+        found: set[int] = set()
+        for batch in batched(sorted(ids), IN_BATCH):  # SQL Server 一条请求最多 2100 个参数（#472 / #498）
+            found.update((await db.scalars(select(model.id).where(model.id.in_(batch), model.deleted == 0))).all())
         if found != ids:
             raise errors.RequestError(msg=t('error.notice.audience_invalid'))
 
@@ -346,8 +349,10 @@ async def _audience_items(db: AsyncSession, sources: Iterable[str]) -> dict[str,
     names: dict[tuple[str, int], str] = {}
     for kind, (model, name_col) in _audience_targets().items():
         ids = wanted.get(kind)
-        if ids:
-            stmt = select(model.id, name_col).where(model.id.in_(sorted(ids)), model.deleted == 0)
+        # 🔴 分批（#498）：一页里各公告点名的人合起来过了约 2097 个，SQL Server 上这一页每次 500。
+        # #472 修了通知插件那一侧，这里漏了
+        for batch in batched(sorted(ids or ()), IN_BATCH):
+            stmt = select(model.id, name_col).where(model.id.in_(batch), model.deleted == 0)
             for pk, name in (await db.execute(stmt)).all():
                 names[kind, pk] = name
     return {

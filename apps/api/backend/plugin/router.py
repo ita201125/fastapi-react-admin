@@ -104,8 +104,10 @@ def build_final_router() -> APIRouter:
     """构建最终路由"""
     from backend.plugin.core import parse_plugin_config, resolve_plugin_order
 
-    extend_plugins, app_plugins = parse_plugin_config()
-    plugins = extend_plugins + app_plugins
+    extend_plugins, app_plugins, capability_plugins = parse_plugin_config()
+    # 能力型没有路由（`api` / `routers` 都是 None，下面两个循环跳过它），但要参与依赖解析：
+    # 不然依赖它的插件在这里就抛「依赖的插件不存在」（#498）
+    plugins = extend_plugins + app_plugins + capability_plugins
     ordered_plugins = resolve_plugin_order(plugins)
 
     for plugin in ordered_plugins:

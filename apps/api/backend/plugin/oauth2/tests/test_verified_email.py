@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from backend.app.admin.model import User
 from backend.common.exception import errors
@@ -132,5 +132,35 @@ def test_verified_email_still_links_to_the_existing_account(monkeypatch: pytest.
         assert linked_to.value.args[0] == owner_id
         await db.flush()  # 会话工厂关了 autoflush，create_model 只是 add
         assert await db.scalar(select(UserSocial.user_id).where(UserSocial.sid == sid)) == owner_id
+
+    _in_rolled_back_session(body)
+
+
+def test_email_owner_already_bound_to_another_account_of_the_same_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#498：U 已绑 GitHub 账号 A，再用同邮箱的 GitHub 账号 B 登录 —— 原来直接插第二行，撞唯一约束 → 500。
+    现在是业务异常（回调回落到前端登录页），且不插行"""
+    monkeypatch.setattr(settings, 'OAUTH2_AUTO_REGISTER', False)
+    sid_a, sid_b = uuid.uuid4().hex, uuid.uuid4().hex
+
+    async def stop_here(user_id: int, _status: int) -> None:  # ruff:ignore[unused-async]
+        raise _LinkedError(user_id)
+
+    monkeypatch.setattr(oauth2_service_module.password_security_service, 'peek_lock_reason', stop_here)
+
+    async def body(db: Any) -> None:
+        owner_id, email = (await db.execute(select(User.id, User.email).where(User.username == 'admin'))).one()
+        # 种子里的 admin 可能已经绑过 GitHub：先清掉，再让 A 绑上（整个会话最后回滚）
+        await db.execute(
+            delete(UserSocial).where(UserSocial.user_id == owner_id, UserSocial.source == UserSocialType.github.value)
+        )
+        with pytest.raises(_LinkedError):
+            await _login(db, sid_a, email, verified=True)
+        await db.flush()
+        assert await db.scalar(select(UserSocial.user_id).where(UserSocial.sid == sid_a)) == owner_id, '先断言「有」'
+
+        with pytest.raises(errors.AuthorizationError):
+            await _login(db, sid_b, email, verified=True)
+        await db.flush()
+        assert await db.scalar(select(UserSocial.id).where(UserSocial.sid == sid_b)) is None
 
     _in_rolled_back_session(body)

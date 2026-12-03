@@ -90,6 +90,15 @@ def test_form_validation_normalizes_and_rejects() -> None:
     assert set(e.value.errors) == {'a', 'u', 'm', 't'}
 
 
+def test_number_field_rejects_an_integer_beyond_float_range() -> None:
+    """#498：400 位的 JSON 整数让 `math.isfinite(int)` 抛 OverflowError（调用方只接 FormDataError → 500）"""
+    schema = {'fields': [{'id': 'n', 'type': 'number', 'label': '数'}]}
+    assert validate_form_data(schema, {'n': 10**300}) == {'n': 10**300}, '前提：大但还在 float 范围内的照收'
+    with pytest.raises(FormDataError) as e:
+        validate_form_data(schema, {'n': 10**400})
+    assert e.value.errors == {'n': '「数」应为数字'}
+
+
 def test_hidden_fields() -> None:
     schema = {'fields': [{'id': 'x', 'type': 'text', 'label': 'x'}, {'id': 'y', 'type': 'text', 'label': 'y'}]}
     n1 = {'id': 'n1', 'fieldPerms': {'y': 'hidden'}}

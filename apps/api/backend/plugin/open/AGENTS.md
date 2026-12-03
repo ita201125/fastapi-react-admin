@@ -291,3 +291,15 @@ PostgreSQL 私有库全套 2316 条过（2026-12-02）。SQL Server / MySQL 交�
 **实测证据**：`tests/test_webhook_single_flight.py` 8 条（真 Redis，经 `client.portal.call` 跑在 TestClient 的循环上）。变异各有测试变红：
 不加锁 · 不补跑 · 拿到锁不清登记 · Redis 挂了不兜底 · 补跑上限放大 · 炸了不另派 · Redis 中途失败不放锁 · 放锁只接 `LockError` · 最后一轮也取走登记。⚠️ 并发那条第一版把两次调用写成了 `[await a, await b()]` —— 那是**先后**不是并发，
 锁怎么写都绿不了「另一个返回 None」，红了才发现；要 `create_task` + `gather`。PostgreSQL 私有库全套 2324 条过（2026-12-02）。
+
+## 🔴 对方域名下线之后，停用 / 改名要过得去（#498）
+
+**症状**：端点地址的域名 NXDOMAIN 之后，管理员想先停用它（界面上启停只有 `PUT /open-webhooks/{pk}` 这一条路）或改个名，被 400 `dns_failed` 拒；
+只剩删端点（连带硬删全部投递记录）或等自动停用。应用收回了某个 scope 之后，订阅了相应事件的端点同样停不掉。
+**根因**：`update` 无条件调 `_check`，每次都重新做 DNS + 公网判定、重新核 scope。
+**修法**：编辑时只在「这次保存会让它按新配置开始投」时才查 —— 地址检查在**地址变了或从停用改成启用**时跑，事件名 / scope 检查在**事件变了或从停用改成启用**时跑；
+新建照旧全查。投递前每次的 SSRF 检查（`deliver_one`）不受影响，所以停用前那一段地址照样拦得住。
+**实测证据**（2026-12-03，PostgreSQL 16 私有库）：`tests/test_webhooks.py::TestSsrf::test_an_endpoint_whose_domain_is_gone_can_still_be_disabled_and_renamed`
+（`_resolve` 打桩成抛 `OSError`：停用 200、停用时改名 200、改回启用 400 `dns_failed`、换地址 400）+
+`TestFanOut::test_scope_revoked_endpoint_can_still_be_disabled`（收回 `dept:read` 后停用 + 改名 200、改回启用 400）。
+变异：两项都改回恒查 → 前一条红；地址检查去掉「改回启用」→ 前一条红；事件检查改回恒查 → 后一条红。

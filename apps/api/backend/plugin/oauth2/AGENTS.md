@@ -183,3 +183,18 @@ oauth2 全部 49 条 + 会话撤销 / 用户快照 / i18n 共 64 条绿。
 时拼出两个 `section`（前端读第一个，落错面板）；带 `#top` 时参数跑进 hash 后面、路由读不到。现在 `urlsplit` + `parse_qsl`
 去掉同名参数再设；hash 路由形状（`#/profile`）把参数设进 hash 里。
 **实测证据**：`test_profile_security_url_sets_the_section_by_parsing` 7 组，修之前 4 组红（`section=info` 两种 · `#top` 两种）。
+
+## 🔴 登录回调里两处数据库报错：回落接不住，停在 API 域名的 500 上（#498）
+
+回调的 `try` 只接 `errors.BaseExceptionError`（见上面「业务拒绝要 302 回前端」），`IntegrityError` 不是业务异常 —— 漏到库那一层的错误一律是一页 500。
+
+| 症状 | 根因 | 修法 | 测试 |
+|---|---|---|---|
+| `OAUTH2_AUTO_REGISTER=true` 时，没填 profile name 的 GitHub 账号（Google 没有 `given_name` 同理）第一次登录 500 | `nickname=None` 原样进 `sys_user.nickname`（非空、无默认值） | `nickname or picked`（回落成选定的用户名） | `test_auto_register.py::test_auto_register_without_a_nickname_falls_back_to_the_username` |
+| U 已绑 GitHub 账号 A，再用**同邮箱**的 GitHub 账号 B 登录：500 | 按 sid 查不到 → 按邮箱命中 U → 直接 `user_social_dao.create`，撞 `(user_id, source, deleted)` 唯一约束。个人中心的绑定流程先查了 `check_binding`，登录这一支漏了 | 关联前 `check_binding`，已绑就抛 `AuthorizationError`（`error.oauth2.email_owner_bound_other`），回调照常 302 回登录页带原因 | `test_verified_email.py::test_email_owner_already_bound_to_another_account_of_the_same_source` |
+
+**实测证据**（2026-12-03，PostgreSQL 16 私有库）：去掉 `or picked` → 测试红在
+`NotNullViolationError: null value in column "nickname" of relation "sys_user" violates not-null constraint`（就是 issue 里推断的那个库报错）；
+去掉 `check_binding` 那一句 → 第二次登录没有被拦、一路走到了锁定检查（测试打桩的哨兵）。⚠️ 第二条的唯一约束报错本身**没在测试里看到**：
+`create` 只 `add` 不 `flush`（会话 `autoflush=False`），撞约束要到提交时才发生，而测试在锁定检查那一步就停了 —— 「会 500」是读约束定义推的。
+两条都只测了 service，回调路由那一层（302 带 `?error=`）靠上面那条已有的守卫。

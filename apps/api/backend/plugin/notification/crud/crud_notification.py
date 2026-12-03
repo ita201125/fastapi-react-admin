@@ -3,6 +3,7 @@ from datetime import datetime
 from itertools import batched
 
 from sqlalchemy import ColumnElement, Select, and_, case, delete, func, literal_column, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.security.data_scope import DataScopedCRUD
@@ -231,9 +232,29 @@ class CRUDNotification(DataScopedCRUD[Notification]):
             return 0
         # 走 ORM 实例而不是 core `insert()`：`read_time` 的 `default_factory`
         # 和主键的雪花 `default` 都挂在映射上，core 批量插入拿不到前者。
-        db.add_all([NotificationRead(notification_id=pk, user_id=user_id) for pk in fresh])
-        await db.flush()
-        return len(fresh)
+        # 🔴 「先查再插」在并发下有窗口（#498）：铃铛点一行和读者抽屉各发一次，或「全部已读」撞上单条已读，
+        # 后到的那个查的时候对方还没提交、插的时候撞 `uq_notification_read` → IntegrityError → 500；
+        # 「全部已读」整批回滚、红点还在。所以插入包保存点，撞了就重查差集、逐行插，撞约束的当已读
+        try:
+            async with db.begin_nested():
+                db.add_all([NotificationRead(notification_id=pk, user_id=user_id) for pk in fresh])
+                await db.flush()
+            return len(fresh)
+        except IntegrityError:
+            pass
+        already = set((await self.get_read_map(db, user_id, fresh)).keys())
+        inserted = 0
+        for pk in fresh:
+            if pk in already:
+                continue
+            try:
+                async with db.begin_nested():
+                    db.add(NotificationRead(notification_id=pk, user_id=user_id))
+                    await db.flush()
+                inserted += 1
+            except IntegrityError:
+                continue  # 对方刚插了这一行：已读就是已读
+        return inserted
 
     async def get_explicit_ack_ids(self, db: AsyncSession, pks: Sequence[int]) -> set[int]:
         """

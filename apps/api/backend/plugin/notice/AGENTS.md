@@ -224,3 +224,15 @@ web 弹窗「我已阅读」404 那条见 [`pages/notification` 分册](../../..
 
 这个文件 32 条三个方言都过。目标测试集（这个文件 + 一期两个 + 附件两个 + `test_export.py` + `plugin/notification/tests/` + `plugin/workflow/tests/` +
 Webhook + 迁移 / 调度 + `security/` + `backend/tests/`）：PostgreSQL 16 / SQL Server 2022 / MySQL 8.4 各 729 过、14 跳过。
+
+## 🔴 发布范围的 IN 也要分批（SQL Server，#498）
+
+**症状**：管理端公告列表里，一页各条公告点名的人合起来超过约 2097 个（5 条各点 450 人就够），这一页在 SQL Server 上每次 500；
+单条公告点名超过这个数时，保存大概率同样 500（读代码推断，没跑）。
+**根因**：`notice_service._audience_items`（回填显示名）和 `_check_audience_targets`（写入前核对对象还在）把这批 ID 原样塞进一个 `IN`。
+#472 把通知插件一侧全分了批（见 [通知插件分册](../notification/AGENTS.md)「拿「一个人 / 一条公告的全部行」去做 IN，要分批」），这两处漏了。
+**修法**：同样按 `IN_BATCH` 分批（`itertools.batched`）。
+**实测证据**（2026-12-03，PostgreSQL 16 私有库）：`test_notice_phase2.py::test_admin_list_resolves_audience_names_in_batches` —— 直接往受众表写一条公告的
+1 个真人 + 600 个不存在的 ID，监听 `before_cursor_execute` 数「回填用户名」那几条语句的参数个数，断言 ≤ `IN_BATCH + 1`；
+把批量改成 100000 → 红（PostgreSQL 上不报错，所以数参数而不是等 500）。⚠️ 真正的 2100 参数报错只会在 SQL Server 上出现，本地没在 SQL Server 上跑；
+`_check_audience_targets` 那一处没有测试（要造两千多个真用户），只读过代码。
