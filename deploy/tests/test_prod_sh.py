@@ -240,5 +240,89 @@ class ProdShTest(unittest.TestCase):
         self.assertRegex(src, r'(?s)\n  build\)\n\s+GIT_SHA=\$\(build_commit\)\n\s+export GIT_SHA\n')
 
 
+# 端口 / 绑定地址（#492）：`setting` 按 T_<名字> 取值，没设就用默认值
+WEB_HARNESS = r"""
+set -euo pipefail
+fail() { printf 'FAIL: %s\n' "$1"; exit 1; }
+info() { :; }
+ok() { :; }
+sleep() { :; }
+setting() { local v="T_$1"; if [ -n "${!v-}" ]; then printf '%s\n' "${!v}"; else printf '%s\n' "$2"; fi; }
+curl() { printf '%s\n' "${!#}" >>"$T_URLS"; printf 200; }
+fetch_status_body() { :; }
+verify_deployed_commit() { :; }
+"""
+
+
+@unittest.skipUnless(BASH, '没有 bash')
+class WebPortTest(unittest.TestCase):
+    setUp = ProdShTest.setUp
+    bash = ProdShTest.bash
+
+    def run_web(self, call: str, **env: str) -> subprocess.CompletedProcess[str]:
+        urls = Path(self.tmp.name) / 'urls'
+        urls.unlink(missing_ok=True)
+        script = WEB_HARNESS + functions('check_web_port', 'web_probe_base', 'probe_after_up') + f'\n{call}\n'
+        r = self.bash(script, {'T_URLS': urls.as_posix(), **{f'T_{k}': v for k, v in env.items()}})
+        r.urls = urls.read_text(encoding='utf-8').split() if urls.exists() else []  # type: ignore[attr-defined]
+        return r
+
+    def test_probe_uses_only_the_port_and_the_bind_address(self) -> None:
+        """🔴 原来拼成 `http://127.0.0.1:${FBA_WEB_PORT}`，带了地址前缀就是 `127.0.0.1:127.0.0.1:8080`，等满 60 秒判失败"""
+        cases = {
+            '默认': ({}, 'http://127.0.0.1:80/api/health/ready'),
+            '只改端口': ({'FBA_WEB_PORT': '8080'}, 'http://127.0.0.1:8080/api/health/ready'),
+            '绑回环': ({'FBA_WEB_BIND': '127.0.0.1', 'FBA_WEB_PORT': '8080'}, 'http://127.0.0.1:8080/api/health/ready'),
+            '显式全部地址': ({'FBA_WEB_BIND': '0.0.0.0', 'FBA_WEB_PORT': '8080'}, 'http://127.0.0.1:8080/api/health/ready'),
+            '绑某个内网地址': ({'FBA_WEB_BIND': '10.0.0.5', 'FBA_WEB_PORT': '8080'}, 'http://10.0.0.5:8080/api/health/ready'),
+            'IPv6 回环': ({'FBA_WEB_BIND': '::1', 'FBA_WEB_PORT': '8080'}, 'http://[::1]:8080/api/health/ready'),
+        }
+        for name, (env, url) in cases.items():
+            with self.subTest(name):
+                r = self.run_web('probe_after_up', **env)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.urls[:1], [url])  # type: ignore[attr-defined]
+
+    def test_address_inside_the_port_variable_is_refused_with_the_fix(self) -> None:
+        for bad in ('127.0.0.1:8080', '0.0.0.0:80', '8080/tcp', ' '):
+            with self.subTest(bad=bad):
+                r = self.run_web('check_web_port', FBA_WEB_PORT=bad)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn('不是一个端口号', r.stdout)
+        for good in ('80', '8080'):
+            with self.subTest(good=good):
+                self.assertEqual(self.run_web('check_web_port', FBA_WEB_PORT=good).returncode, 0)
+
+    def test_stale_image_name_on_latest_is_refused_but_rollback_tags_pass(self) -> None:
+        """🔴 `fba-*` 从 1.2.x 起不再推：照旧名字拉 latest 永远停在旧版本，不报错（#492）"""
+        script = (
+            'set -euo pipefail\n'
+            "fail() { printf 'FAIL: %s\\n' \"$1\"; exit 1; }\n"
+            'dc() { printf "%s\\n" $T_IMAGES; }\n' + functions('check_image_names') + '\ncheck_image_names\necho passed\n'
+        )
+        cases = {
+            'ghcr.io/o/fra-api:latest ghcr.io/o/fra-web:latest': 0,
+            'ghcr.io/o/fba-api:sha-abc1234 ghcr.io/o/fba-web:sha-abc1234': 0,
+            'ghcr.io/o/fba-api:latest ghcr.io/o/fba-web:latest': 1,
+            'ghcr.io/o/fra-api:latest ghcr.io/o/fba-web:latest': 1,
+        }
+        for images, code in cases.items():
+            with self.subTest(images=images):
+                r = self.bash(script, {'T_IMAGES': images})
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                if code:
+                    self.assertIn('FAIL: compose 里的镜像还是旧名字', r.stdout)
+        src = PROD_SH.read_text(encoding='utf-8')
+        self.assertRegex(src, r'(?s)\ncmd_pull\(\) \{\n  check_image_names\n')
+        self.assertRegex(src, r'(?s)\n  up\)\n[^;]*check_image_names\n[^;]*dc up -d')
+
+    def test_port_check_is_wired_into_up_and_config_and_init_exists(self) -> None:
+        src = PROD_SH.read_text(encoding='utf-8')
+        self.assertRegex(src, r'(?s)\n  up\)\n[^;]*check_web_port\n[^;]*dc up -d')
+        self.assertRegex(src, r'(?s)\n  config\)\n[^;]*check_web_port\n')
+        self.assertRegex(src, r'(?s)\n  init\)\n[^;]*deploy_migrate --init')
+        self.assertIn('base=$(web_probe_base)', functions('probe_after_up'))
+
+
 if __name__ == '__main__':
     unittest.main()

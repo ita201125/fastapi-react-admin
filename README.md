@@ -138,7 +138,8 @@ The Expo app covers **the things people actually do on a phone** ([#224](https:/
 
 - **Has:** home (my approvals · to-do) · approvals (to-do / done / CC'd / started by me · approve / reject / send back / transfer / add signer · start a request · drafts · resubmit after send-back · restart a closed request) · notices · notifications · users · profile (bind a phone number) · server monitoring · time zone · SMS code sign-in · two-factor sign-in · session expiry reasons
 - **Web only, by design:** roles / departments / menus · files · operation & sign-in logs · turning on two-factor auth · AI form filling and AI pre-review in approvals
-- **Not yet verified:** no automated tests ([#137](https://github.com/yile2020/fastapi-react-admin/issues/137)), most screens only run on an emulator, no release pipeline
+- **Tests and release pipeline:** CI runs a Maestro smoke test on an Android emulator (sign-in → users → detail → delete, [#137](https://github.com/yile2020/fastapi-react-admin/issues/137)); the release workflow builds an Android APK into the GitHub Release and the app checks it for updates ([#460](https://github.com/yile2020/fastapi-react-admin/issues/460))
+- **Not yet:** no tagged release has shipped an APK so far (the signing certificate isn't configured yet) · no iOS builds (no Apple developer account) · most screens have only run on an emulator, not a real device
 
 ## Databases
 

@@ -33,14 +33,24 @@ chown 1000:1000 .env.server && chmod 600 .env.server
 # 本机的差异只写在这里，compose 文件保持和仓库逐字节一致
 cat > .env <<'EOF'
 FBA_ENV_FILE=./.env.server
+FBA_WEB_BIND=127.0.0.1
 FBA_WEB_PORT=8080
 FBA_PULL_MIRROR=ghcr.nju.edu.cn
 EOF
 
-bash prod.sh pull && bash prod.sh up
+bash prod.sh pull
+
+# 新库只做一次：建表 + 灌初始数据 + 设 admin 密码（不设这个变量会在终端里问）
+FBA_INIT_ADMIN_PASSWORD='<强口令>' bash prod.sh init
+
+bash prod.sh up
 ```
 
 `FBA_PULL_MIRROR` 是给国内服务器用的 GHCR 镜像加速，能直连 ghcr.io 就去掉这一行。
+
+`FBA_WEB_BIND=127.0.0.1` 让 web 端口只在本机可达，由同一台机器上的反代（nginx、Caddy、宝塔）对外；前面没有反代、要直接对外时去掉这一行（默认 `0.0.0.0`）。地址不要写进 `FBA_WEB_PORT`（比如 `127.0.0.1:8080`），`prod.sh` 会拒绝。
+
+`prod.sh init` 只在空库上执行：库里已经有表时它直接拒绝，不会删除任何东西。漏了这一步时，`prod.sh up` 里的迁移会停下来并提示先跑它 —— 迁移只负责在已有结构上做增量，不能从空库建出整套表。
 
 配置文件不存在、对组或其他用户可读、或者还残留 `CHANGE_ME` 时，`prod.sh` 会拒绝启动。TLS 交给前面的负载均衡、Caddy 或宝塔反代，这套编排只出一个明文 HTTP 端口。
 
@@ -59,6 +69,7 @@ bash prod.sh pull && bash prod.sh up
 - [ ] 管理员密码是初始化时新设的强口令，没有沿用演示站的 `123456`
 - [ ] 第一次部署到已有数据库前做了备份；设好定时备份
 - [ ] TLS 由前面的反代或负载均衡提供，HTTP 会跳转到 HTTPS
+- [ ] 反代和这套编排在同一台机器上时，`.env` 里写了 `FBA_WEB_BIND=127.0.0.1`：web 的明文端口只给本机的反代用，不直接暴露在外网
 - [ ] 外部监控探的是 `/api/health/status`，不是 `/healthz`
 - [ ] 日志留存符合你们的合规要求。登录日志、操作日志默认保留 180 天，因为《网络安全法》要求网络日志留存不少于六个月。要改天数，去「定时任务 → 任务调度 → 清理历史日志」改 `days` 参数；数据变更记录的保留天数在「参数配置 → 日志」里单独设。操作日志一条平均约 2 KB，每天记 1 万条的话，180 天大约 4 GB，按这个量预留磁盘
 - [ ] 记下当前镜像标签（`sha-<提交>`），出问题时知道回滚到哪

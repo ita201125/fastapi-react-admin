@@ -18,6 +18,8 @@
 #   config   展开并校验 compose，不启动任何东西
 #   build    在本机从源码构建（只有仓库在的时候能用，和 pull 二选一）
 #   pull     拉 CI 已经推到 GHCR 的镜像（配 FBA_PULL_MIRROR 时走加速器 + 自动 retag）
+#   init     首次安装：在空库上建表 + 灌种子 + 设 admin 密码（只跑一次；库里有表就拒绝，永远不 drop）
+#            密码取环境变量 FBA_INIT_ADMIN_PASSWORD，没设就在终端里问
 #   up       启动（先跑 migrate，成功了才起 api/worker/worker-long/beat/web），再经 web 探 /api/health/ready
 #   down     停止容器。永远不带 -v —— 这个脚本不给传任何额外参数就是为了这个
 #   logs     跟踪最近 200 行
@@ -26,7 +28,8 @@
 #
 # 可调项（环境变量，或写进 compose 文件同级的 .env）：
 #   FBA_ENV_FILE     .env.server 的位置，相对 compose 文件。默认仓库里的那个深路径
-#   FBA_WEB_PORT     web 容器映射到宿主机的端口，默认 80（compose 里读）
+#   FBA_WEB_PORT     web 容器映射到宿主机的端口，默认 80（compose 里读）。只写端口号
+#   FBA_WEB_BIND     web 端口绑在宿主机哪个地址上，默认 0.0.0.0；前面有反代时推荐 127.0.0.1
 #   FBA_PULL_MIRROR  GHCR 加速器域名，如 ghcr.nju.edu.cn。国内机器基本必填
 #   IMAGE_OWNER      镜像属主，默认 yile2020
 #   TAG              镜像标签，默认 latest；回滚时设成 sha-<短 SHA>
@@ -56,8 +59,8 @@ case $command in
     awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"
     exit 0
     ;;
-  config | build | pull | up | down | logs | status | sync) ;;
-  *) fail "不支持的命令 $command" "可用：config build pull up down logs status sync" ;;
+  config | build | pull | init | up | down | logs | status | sync) ;;
+  *) fail "不支持的命令 $command" "可用：config build pull init up down logs status sync" ;;
 esac
 
 # ── 定位 compose 文件 ────────────────────────────────────────────────────
@@ -155,6 +158,34 @@ check_env_owner() {
   fi
 }
 
+# 🔴 端口和绑定地址分两个变量（#492）。原来要只绑回环就得写 `FBA_WEB_PORT=127.0.0.1:8080`，compose 照收，
+# 但下面探活拼成 `http://127.0.0.1:127.0.0.1:8080`，curl 退出码 3，等满 60 秒报「部署失败」—— 容器其实是好的。
+# 现在 compose 是 `${FBA_WEB_BIND}:${FBA_WEB_PORT}:80`，再写成旧形状会拼出三段地址，所以这里直接拦下并说怎么改
+check_web_port() {
+  local port
+  port=$(setting FBA_WEB_PORT 80)
+  case $port in
+    '' | *[!0-9]*)
+      fail "FBA_WEB_PORT=$port 不是一个端口号" \
+        "绑定地址单独写进 FBA_WEB_BIND，比如：" \
+        "  FBA_WEB_BIND=127.0.0.1" \
+        "  FBA_WEB_PORT=8080"
+      ;;
+  esac
+}
+
+# 探活地址：绑在全部地址上（默认）就走回环；绑在某个具体地址上就只能走那个地址
+web_probe_base() {
+  local bind port
+  bind=$(setting FBA_WEB_BIND 0.0.0.0)
+  port=$(setting FBA_WEB_PORT 80)
+  case $bind in
+    '' | 0.0.0.0 | '::' | '[::]') bind=127.0.0.1 ;;
+    *:*) case $bind in \[*) ;; *) bind="[$bind]" ;; esac ;;
+  esac
+  printf 'http://%s:%s\n' "$bind" "$port"
+}
+
 require_docker() {
   command -v docker >/dev/null 2>&1 || fail "没装 docker"
   docker compose version >/dev/null 2>&1 ||
@@ -226,6 +257,23 @@ cmd_status() {
   done
 }
 
+# 🔴 旧镜像名 `fba-*` 从 1.2.x 起 CI 不再推（#492）。照旧名字拉 `latest` 不报错，只是**永远停在最后一个旧版本**，
+# 所以 `fba-*:latest` 直接拦下；`fba-*:sha-…` 放行 —— 那是回滚到改名之前（先 `prod.sh sync <旧提交>` 换回旧 compose）。
+# compose 展开失败不在这里报，交给后面的 `dc` 调用自己大声失败
+check_image_names() {
+  local images image
+  images=$(dc config --images 2>/dev/null | sort -u) || return 0
+  for image in $images; do
+    case $image in
+      */fba-api:latest | */fba-web:latest)
+        fail "compose 里的镜像还是旧名字 $image —— 它从 1.2.x 起不再更新，拉到的永远是最后一个旧版本" \
+          "先把 compose 换成仓库里的新版（镜像名是 fra-*）：bash prod.sh sync" \
+          "回滚到改名之前才用旧名字，那时 TAG 要写 sha-<提交号>"
+        ;;
+    esac
+  done
+}
+
 # ── pull：国内机器直连 ghcr.io 会被限速到几十 KB/s，走加速器再 retag ──────
 # 加速器只是同一份内容换了个路径前缀，不能直接写进 compose 的镜像名（那样
 # compose 记住的就是加速器地址了），所以拉完必须 retag 回 ghcr.io/<owner>/…；
@@ -238,6 +286,7 @@ cmd_status() {
 # pull_policy: missing 推断，没在服务器上复现过，见 deploy/AGENTS.md）。
 # IMAGE_OWNER / TAG 也一并由 compose 自己解析，和 `up` 看到的是同一份。
 cmd_pull() {
+  check_image_names
   if [ -z "$pull_mirror" ]; then
     dc pull
     return
@@ -300,7 +349,7 @@ cmd_sync() {
 # 心跳阈值是 180 秒，旧进程留下的心跳通常还没过期，所以这里多半已经全是 ok
 probe_after_up() {
   local base code=""
-  base="http://127.0.0.1:$(setting FBA_WEB_PORT 80)"
+  base=$(web_probe_base)
   for _ in $(seq 1 20); do
     code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$base/api/health/ready" || true)
     [ "$code" = 200 ] && break
@@ -421,6 +470,7 @@ info "compose: $compose"
 case $command in
   config)
     check_env_file
+    check_web_port
     dc config
     ;;
   # build 不挂 .env.server（构建期用不到它），所以不跑前置检查 —— 服务器上没有
@@ -437,9 +487,20 @@ case $command in
     check_env_file
     cmd_pull
     ;;
+  # 首次安装（#492）。迁移链不能从 base 重放，空库上 `up` 的 migrate 会停下来指到这里。
+  # 用 migrate 服务的镜像和挂载跑一次性容器；-e 不带值 = 把这个 shell 里的同名变量传进去（没设就不传，容器里会问）
+  init)
+    check_env_file
+    check_env_owner
+    dc run --rm --no-deps -e FBA_INIT_ADMIN_PASSWORD migrate \
+      sh -c 'cd /app && exec python -m backend.scripts.deploy_migrate --init'
+    ok "初始化完成，接着 bash prod.sh up"
+    ;;
   up)
     check_env_file
     check_env_owner
+    check_web_port
+    check_image_names
     dc up -d
     probe_after_up
     ;;

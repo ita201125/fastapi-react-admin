@@ -479,7 +479,7 @@ jobs:
         env:
           PG_CID: ${{ job.services.postgres.id }}
         run: |
-          for db in fba fba_test fba_empty fba_upgrade fba_upgrade_test fba_init; do
+          for db in fba fba_test fba_empty fba_upgrade fba_upgrade_test fba_init fba_deploy; do
             docker exec "$PG_CID" psql -U postgres -c "CREATE DATABASE $db;"
           done
 
@@ -532,6 +532,31 @@ jobs:
           head="$(uv run --no-sync alembic heads 2>/dev/null | grep '(head)' | awk '{print $1}')"
           test -n "$head"
           test "$(q "select version_num from alembic_version")" = "$head"
+
+      # 🔴 照部署文档在空库上首次安装（#492）：生产 migrate 容器跑的就是这个脚本，`prod.sh init` 跑的是它的 --init。
+      # 原来 migrate 只跑 `alembic upgrade head`，空库上第 3 条迁移就 NoSuchTableError、整站起不来，CI 全绿。
+      # 顺序和文档一致：空库直接部署 → 退出码 2（不是建一半）；init → 再部署 → 升级是空操作、版本在 head。
+      # 同样排在 pytest 之后（init 会按前缀清 Redis 里的会话）
+      - name: 首次安装（空库，照部署文档）
+        working-directory: apps/api
+        env:
+          DATABASE_SCHEMA: fba_deploy
+          PG_CID: ${{ job.services.postgres.id }}
+        run: |
+          q() { docker exec "$PG_CID" psql -U postgres -d fba_deploy -tAc "$1"; }
+          code=0; uv run --no-sync python -m backend.scripts.deploy_migrate || code=$?
+          test "$code" = 2
+          test "$(q "select count(*) from information_schema.tables where table_schema='public'")" = 0
+          FBA_INIT_ADMIN_PASSWORD='Ci-deploy-only#2026' uv run --no-sync python -m backend.scripts.deploy_migrate --init </dev/null
+          uv run --no-sync python -m backend.scripts.deploy_migrate
+          test "$(q "select status from sys_user where username='admin'")" = 1
+          test "$(q "select status from sys_user where username='test'")" = 0
+          head="$(cd backend && uv run --no-sync alembic heads 2>/dev/null | grep '(head)' | awk '{print $1}')"
+          test -n "$head"
+          test "$(q "select version_num from alembic_version")" = "$head"
+          # 再 init 一次必须拒绝（库里有表了，它永远不 drop）
+          code=0; FBA_INIT_ADMIN_PASSWORD=x uv run --no-sync python -m backend.scripts.deploy_migrate --init </dev/null || code=$?
+          test "$code" = 1
 
       # 🔴 「改了模型就必须写迁移」真正的守卫（#230）。上面那轮 pytest 里的
       # test_model_matches_migrations 比的是 fba_test，而 fba_test 是**按当前模型** create_all 出来的 ——
@@ -903,9 +928,9 @@ jobs:
   # compose pull` 要么公开、要么在服务器上 `docker login ghcr.io` 一次,选一样。
   # **改包名等于新建包**,新名字第一次推完同样要去改一次可见性。
   #
-  # 🔴 镜像从 `fba-*` 改名成 `fra-*`(2026-11),**1.1.x 期间两个名字都推**:
-  # 照旧名字部署的人不再收到新镜像时,`docker compose pull` 不报错,只是
-  # 永远停在最后一个旧版本上——静默的。1.2.0 起删掉下面构建及 latest 发布里的 `fba-*`,
+  # 🔴 镜像从 `fba-*` 改名成 `fra-*`(2026-11),1.1.x 期间两个名字都推,1.2.x 起只推 `fra-*`(#492)。
+  # 照旧名字部署的人不再收到新镜像时,`docker compose pull` 不报错,只是永远停在最后一个旧版本上——
+  # 所以 `deploy/prod.sh` 的 pull / up 见到 `fba-*:latest` 直接拦下、让人先 `prod.sh sync`。
   # 旧包怎么处理见 deploy/AGENTS.md「镜像改名 fba-* → fra-*」。
   build-images:
     name: 构建镜像并推到 GHCR
@@ -960,8 +985,6 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/fra-api:sha-${{ steps.sha.outputs.short }}
             ghcr.io/${{ github.repository_owner }}/fra-api:sha-${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/fba-api:sha-${{ steps.sha.outputs.short }}
-            ghcr.io/${{ github.repository_owner }}/fba-api:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -982,8 +1005,6 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/fra-web:sha-${{ steps.sha.outputs.short }}
             ghcr.io/${{ github.repository_owner }}/fra-web:sha-${{ github.sha }}
-            ghcr.io/${{ github.repository_owner }}/fba-web:sha-${{ steps.sha.outputs.short }}
-            ghcr.io/${{ github.repository_owner }}/fba-web:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -1006,9 +1027,7 @@ jobs:
         run: |
           docker buildx imagetools create \
             --tag "ghcr.io/$IMAGE_OWNER/fra-api:latest" \
-            --tag "ghcr.io/$IMAGE_OWNER/fba-api:latest" \
             "ghcr.io/$IMAGE_OWNER/fra-api@$API_DIGEST"
           docker buildx imagetools create \
             --tag "ghcr.io/$IMAGE_OWNER/fra-web:latest" \
-            --tag "ghcr.io/$IMAGE_OWNER/fba-web:latest" \
             "ghcr.io/$IMAGE_OWNER/fra-web@$WEB_DIGEST"

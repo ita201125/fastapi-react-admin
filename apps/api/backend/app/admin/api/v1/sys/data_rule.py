@@ -13,21 +13,37 @@ from backend.app.admin.schema.data_rule import (
 from backend.app.admin.service.data_rule_service import data_rule_service
 from backend.common.pagination import DependsPagination, PageData
 from backend.common.response.response_schema import ResponseModel, ResponseSchemaModel, response_base
-from backend.common.security.jwt import DependsJwtAuth
 from backend.common.security.permission import RequestPermission
 from backend.common.security.rbac import DependsRBAC
 from backend.database.db import CurrentSession, CurrentSessionTransaction
 
 router = APIRouter()
 
+# 🔴 下面三条是编辑规则表单要的元数据（可选模型 / 列 / 模板变量），和列表同一个门槛 `data:rule:list`。
+# 原来只挂了 DependsJwtAuth：rbac_verify 对没声明权限码的路由直接放行，任何登录用户都读得到（#492）
 
-@router.get('/models', summary='获取数据规则可用模型', dependencies=[DependsJwtAuth])
+
+@router.get(
+    '/models',
+    summary='获取数据规则可用模型',
+    dependencies=[
+        Depends(RequestPermission('data:rule:list')),
+        DependsRBAC,
+    ],
+)
 async def get_data_rule_models() -> ResponseSchemaModel[list[str]]:
     models = await data_rule_service.get_models()
     return response_base.success(data=models)
 
 
-@router.get('/models/{model}/columns', summary='获取数据规则可用模型列', dependencies=[DependsJwtAuth])
+@router.get(
+    '/models/{model}/columns',
+    summary='获取数据规则可用模型列',
+    dependencies=[
+        Depends(RequestPermission('data:rule:list')),
+        DependsRBAC,
+    ],
+)
 async def get_data_rule_model_columns(
     model: Annotated[str, Path(description='模型名称')],
 ) -> ResponseSchemaModel[list[GetDataRuleColumnDetail]]:
@@ -35,7 +51,14 @@ async def get_data_rule_model_columns(
     return response_base.success(data=models)
 
 
-@router.get('/value-template-variables', summary='获取数据规则值可用模板变量', dependencies=[DependsJwtAuth])
+@router.get(
+    '/value-template-variables',
+    summary='获取数据规则值可用模板变量',
+    dependencies=[
+        Depends(RequestPermission('data:rule:list')),
+        DependsRBAC,
+    ],
+)
 async def get_data_rule_value_template_variables() -> ResponseSchemaModel[list[GetDataRuleTemplateVariableDetail]]:
     variables = await data_rule_service.get_value_template_variables()
     return response_base.success(data=variables)

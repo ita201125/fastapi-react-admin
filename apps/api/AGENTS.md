@@ -105,9 +105,9 @@ ID」一节，现在有 `test_seed_dialects.py` 守着）显示这套"SQL Server
   三份清单做差集，任一方向漂移都会红。**新增接口时照样自己核一遍**，
   但漏了不再只能靠人翻出来
 
-### ⚠️ `.schemas/plugin.schema.json` 是上游带过来的，`sqlserver` 要自己补进去
+### ⚠️ `apps/api/.schemas/plugin.schema.json` 是上游带过来的，`sqlserver` 要自己补进去
 
-`plugin.toml` 的 `database` 数组由 `.schemas/plugin.schema.json` 约束
+`plugin.toml` 的 `database` 数组由 `apps/api/.schemas/plugin.schema.json` 约束
 （`pyproject.toml` 的 `[[tool.tombi.schemas]]` 挂上去，pre-commit 的 `tombi-lint` 执行）。
 那份 schema 是上游 FBA 的，枚举里只有 `mysql` / `postgresql` —— 而这个 fork
 三种库都支持。
