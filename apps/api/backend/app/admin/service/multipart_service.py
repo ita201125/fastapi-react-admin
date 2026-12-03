@@ -14,6 +14,7 @@
 - 会话 24 小时没有动静就过期（每传一片续一次期）；过期会话留下的分片由 `maintenance.purge_stale_multipart` 清掉
 """
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -24,6 +25,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.admin.crud.crud_file import file_dao
@@ -302,8 +304,13 @@ class MultipartService:
                 # 合并出来的新对象没有记录认领就删掉（重试会按新文件名再拼一份）。🔴 但提交结果可能是**不确定**的：
                 # COMMIT 在库里生效了、应答丢在路上，这里照样拿到异常。那时删对象就是「记录指向空文件」，
                 # 比留一个孤儿糟得多（`storage_ops.delete_object` 的原则）—— 所以用新会话确认记录真不在才删。
-                # 不显式 rollback：`get_db` 关会话时会回滚，连接已断时 rollback 自己还会抛、盖掉原异常
-                if discard is not None and not await MultipartService._committed(db, record.id):
+                # 先回滚再确认：SQL Server 默认读已提交且锁等待无上限，事务还开着（提交前的钩子 / 最后一次 flush 出错）
+                # 时另一条连接读这一行会被自己没放的行锁挡住，请求卡死。pk 要先取 —— 回滚会把新对象移出会话。
+                # rollback 自己的异常吞掉（连接已断时它也会抛），不能盖掉原异常
+                pk = record.id
+                with contextlib.suppress(Exception):
+                    await db.rollback()
+                if discard is not None and not await MultipartService._committed(db, pk):
                     await discard()
                 raise
             # 清理放在锁里：先放锁的话，双击 / 重试的第二个请求能进来读正在被删的分片，拿到一个误导的「上传失败」
@@ -384,6 +391,9 @@ class MultipartService:
         """提交报错之后，记录到底落没落库。查不出结论就当落了（宁可留孤儿对象）"""
         try:
             async with AsyncSession(db.bind) as fresh:
+                if fresh.bind.dialect.name == 'mssql':
+                    # 兜底：万一还有别人的未提交写挡着，3 秒后报错 → 按「已落库」保留对象，而不是无限等
+                    await fresh.execute(text('SET LOCK_TIMEOUT 3000'))
                 return await fresh.get(File, pk) is not None
         except Exception as e:
             log.warning(f'确认分片合并记录 {pk} 是否已提交失败，保留合并出的对象：{e}')

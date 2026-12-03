@@ -271,6 +271,25 @@ def test_sync_does_not_undo_a_reset_run_count(db):
     assert count == 0, f'sync() 把内存里的旧计数写回去了：{count}'
 
 
+def test_sync_backfills_when_persist_failed(db, monkeypatch):
+    """反方向：`_persist` 失败（库里的触发记录比内存旧）时，`sync()` 必须补写 —— 条件不能把这条路也堵死。
+    变异：`sync()` 的条件改成恒不成立 → 红。
+    """
+    pk = insert(db, name='timing-持久化失败兜底', last_run='overdue')
+    s = CapturingScheduler(app=celery_app)
+    monkeypatch.setattr(sched_mod.ModelEntry, '_persist', lambda self: None)
+    s.tick_until_idle()
+    assert s.fired_ours() == ['timing-持久化失败兜底']
+    with db() as sess:
+        before = sess.execute(select(TaskScheduler.total_run_count).where(TaskScheduler.id == pk)).scalar_one()
+    assert before == 0, '前置：_persist 被顶掉，库里应该还没记上这次触发'
+
+    s.sync()
+    with db() as sess:
+        after = sess.execute(select(TaskScheduler.total_run_count).where(TaskScheduler.id == pk)).scalar_one()
+    assert after == 1, f'sync() 没有补写触发计数：{after}'
+
+
 def test_soft_deleted_row_is_not_scheduled(db):
     """软删的调度不能还在跑。
 
