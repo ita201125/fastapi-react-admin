@@ -51,7 +51,7 @@ ARG GIT_SHA=""
 RUN printf 'VITE_API_BASE=%s\n' "$VITE_API_BASE" > apps/web/.env.production \
  && GIT_SHA="$GIT_SHA" pnpm --filter web build
 
-FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10 AS runtime
+FROM nginx:1.31-alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae AS runtime
 ENV TZ=Asia/Shanghai
 COPY --from=builder /repo/apps/web/dist /usr/share/nginx/html
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
