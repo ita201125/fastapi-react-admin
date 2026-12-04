@@ -113,6 +113,19 @@ class TestDelete:
         assert client.get(f'{LOGS}/{b}', headers=token_headers).json()['code'] == 200, '没点名的那条还在'
         assert client.request('DELETE', LOGS, headers=token_headers, json={'pks': [a]}).json()['code'] == 400
 
+    def test_clear_all(
+        self, client: TestClient, token_headers: dict[str, str], make_config: Callable[..., dict[str, Any]]
+    ) -> None:
+        """`DELETE /sms/logs/all`（#499 补的）：两个号码的都没了"""
+        cfg = make_config('clr')
+        _send_test(client, token_headers, cfg['id'], PHONE_A, '1')
+        _send_test(client, token_headers, cfg['id'], PHONE_B, '2')
+        total = lambda phone: client.get(LOGS, headers=token_headers, params={'phone': phone}).json()['data']['total']  # ruff: ignore[lambda-assignment]
+        assert (total(PHONE_A), total(PHONE_B)) == (1, 1), '前置：两条都在'
+        res = client.delete(f'{LOGS}/all', headers=token_headers)
+        assert (res.status_code, res.json()['code']) == (200, 200), res.text
+        assert (total(PHONE_A), total(PHONE_B)) == (0, 0)
+
 
 class TestStale:
     def test_mask_phone(self) -> None:

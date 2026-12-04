@@ -4,6 +4,7 @@ import * as React from 'react'
 
 import { aiKeys, messagesQuery, streamChat, useRenameConversation, type AgentEvent } from './api'
 import { targetBubbleIndex, type BubbleTarget } from './bubble-target'
+import { mergeHistory } from './history-merge'
 import type { Bubble, ConfirmCard, ConfirmOutcome, ToolTrace } from './message'
 
 /** 报错在气泡里的样子。流式时和从历史还原时必须是同一个样子，否则刷新一下报错就「变了」 */
@@ -103,6 +104,11 @@ export function useChatSession(
   // 🔴 流式途中切会话 / 点「新建」时，原来只认 `inFlight` —— B 的历史被挡掉、界面停在「选中 B、显示 A 的全文」，
   // 再发一句就带着 `conversation_id: B` 发出去了（#329）。现在流只往自己那条气泡里写，气泡不在眼前就丢弃
   const stream = React.useRef<{ conversationId: string; bubbleId: string } | null>(null)
+  // 本地刚在哪个会话里发过一轮。流结束了也还记着，直到换去别的会话。
+  // 🔴 只靠上面的 `stream` 挡历史不够（#499）：新会话的第一句被**当场拒掉**（限流 429 / 401 / 网关 5xx，后端在开流之前就回了）
+  // 时，流在会话 ID 回流到 URL 之前就结束了，`stream` 已经清空 —— 等 `conversationId` 换成这个会话，回放 effect 走到
+  // 「历史还没回来，先清空」，用户那句话和那条报错一起消失；历史回来是空数组（被拒的那一轮没落库），也一样会盖掉
+  const localTurn = React.useRef<string | null>(null)
 
   const historyQuery = useQuery(messagesQuery(conversationId))
 
@@ -120,11 +126,14 @@ export function useChatSession(
       if (inFlight.current && s && s.conversationId === conversationId && prev.some((b) => b.id === s.bubbleId)) {
         return prev
       }
-      // 换了会话、新会话的历史还没回来（或压根没有会话）：先清空，不能留着上一个会话的气泡
-      if (!data) return []
+      // 本地刚发过一轮的就是这个会话：历史没回来不清空，没落库的那几轮（`localOnly`）接在历史后面。
+      // 换了会话、新会话的历史还没回来（或压根没有会话）：先清空，不能留着上一个会话的气泡（见 `history-merge.ts`）
+      const mine = !!conversationId && localTurn.current === conversationId
+      if (!mine) localTurn.current = null
+      if (!data) return mergeHistory(prev, undefined, mine)
       // 本地已经有结论的卡片（刚点完确认）以本地为准：「已过期」只有前端知道，后端找不到令牌也就写不回去
       const local = new Map(prev.flatMap((b) => b.confirms ?? []).map((c) => [c.token, c]))
-      return data.map((m) => {
+      const history = data.map((m): Bubble => {
         const { tools, confirms, errors } = parseTurnItems(m.tool_calls)
         return {
           id: m.id,
@@ -134,6 +143,7 @@ export function useChatSession(
           confirms: confirms?.map((c) => (c.outcome || !local.get(c.token)?.outcome ? c : { ...c, ...local.get(c.token) })),
         }
       })
+      return mergeHistory(prev, history, mine)
     })
   }, [conversationId, historyQuery.data])
 
@@ -192,6 +202,7 @@ export function useChatSession(
       const bubbleId = `a-${stamp}`
       inFlight.current = true
       stream.current = { conversationId: id, bubbleId }
+      localTurn.current = id
       setStreaming(true)
       // 首条消息 = 给这个会话命名。判据是"当前一条气泡都没有"，
       // ⚠️ 要在 setBubbles 之前算：那之后 bubbles 里已经有两条了
@@ -207,6 +218,13 @@ export function useChatSession(
       const onEvent = (event: AgentEvent) => {
         if (event.type === 'done' || event.type === 'error') ended = true
         applyEvent(event, { bubbleId })
+        // `streamChat` 把 HTTP 层的失败报成 code 为状态码的 error：开流之前就被拒了，这一轮没落库，
+        // 历史里永远不会有它 —— 标成 localOnly，回放历史时接在末尾留着（见 `history-merge.ts`）
+        if (event.type === 'error' && /^\d+$/.test(event.code ?? '')) {
+          setBubbles((prev) =>
+            prev.map((b) => (b.id === bubbleId || b.id === `u-${stamp}` ? { ...b, localOnly: true } : b)),
+          )
+        }
       }
       try {
         await streamChat('/api/v1/ai/chat/stream', { conversation_id: id, content }, onEvent)

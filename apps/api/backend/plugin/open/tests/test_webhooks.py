@@ -79,6 +79,9 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[int]]:
         kicks.append(1)
 
     monkeypatch.setattr(event_service, 'kick', _kick)
+    # 重发接口走的是 webhook_service 自己 import 进来的那个名字：
+    # 只顶 event_service 的话，它照样去连 broker（#499 补测时发现）
+    monkeypatch.setattr(webhook_service_module, 'kick', _kick)
     monkeypatch.setattr(settings, 'OPEN_WEBHOOK_ALLOW_PRIVATE_NETWORK', True)
     started = timezone.now()
     yield kicks
@@ -513,6 +516,45 @@ class TestOutcomes:
             assert (row.status, row.attempts) == ('pending', 0)
         finally:
             run_db(lambda db: _hard_delete_dept(db, dept_id))
+
+    def test_bulk_resend_only_takes_exhausted_ones_after_since(
+        self, client: TestClient, token_headers: dict[str, str], subscribed: dict[str, Any], kicks: list[int]
+    ) -> None:
+        """`POST /open-webhooks/{pk}/resend`（端点修好之后批量恢复，#499 补的）：
+        只动「since 之后产生、已放弃」的那几条 —— 更早放弃的、还在排队的都不能碰（排队的再改一次就发两遍）"""
+        hook_id = subscribed['hook']['id']
+        dept_ids = [create_dept(client, token_headers, f'B{i}') for i in range(3)]
+        try:
+            old, recent, queued = (row.id for row in deliveries_of(hook_id))
+            now = timezone.now()
+
+            async def _arrange(db: Any) -> None:
+                exhausted = {'status': 'exhausted', 'attempts': 5}
+                await db.execute(
+                    update(OpenWebhookDelivery)
+                    .where(OpenWebhookDelivery.id == old)
+                    .values(**exhausted, created_time=now - timedelta(hours=2))
+                )
+                await db.execute(
+                    update(OpenWebhookDelivery).where(OpenWebhookDelivery.id == recent).values(**exhausted)
+                )
+
+            run_db(_arrange)
+            since = (now - timedelta(hours=1)).isoformat()
+            before = len(kicks)  # 建部门那几下也会踢
+            res = client.post(f'{HOOKS}/{hook_id}/resend', headers=token_headers, json={'since': since}).json()
+            assert (res['code'], res['data']) == (200, {'count': 1}), res
+            rows = {row.id: (row.status, row.attempts) for row in deliveries_of(hook_id)}
+            assert rows == {old: ('exhausted', 5), recent: ('pending', 0), queued: ('pending', 0)}
+            assert len(kicks) == before + 1, '改回待发之后要踢一下 worker，否则要等下一轮轮询'
+
+            # 没有可恢复的：照样 200、条数 0、不踢
+            again = client.post(f'{HOOKS}/{hook_id}/resend', headers=token_headers, json={'since': since}).json()
+            assert (again['code'], again['data']) == (200, {'count': 0})
+            assert len(kicks) == before + 1, '没有可恢复的就不用踢'
+        finally:
+            for dept_id in dept_ids:
+                run_db(lambda db, dept_id=dept_id: _hard_delete_dept(db, dept_id))
 
 
 # ── 拖住 worker 的接收端（#307）──────────────────────────────────────────────

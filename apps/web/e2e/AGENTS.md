@@ -9,7 +9,7 @@
 ## 前端 E2E（Playwright）
 
 `apps/web/e2e/`。选 Playwright 而不是 Vitest + jsdom + mock fetch，理由和后端测试
-是同一套哲学：backend 的 23 条测试打的是真实 SQL Server，不 mock 数据库；前端
+是同一套哲学：backend 的 pytest 打的是真实数据库（PostgreSQL / SQL Server），不 mock 数据库；前端
 配套的自然选择是打真实的前端 + 真实接口（本地是 dev server，CI 是构建产物，见 [`apps/web` 分册](../AGENTS.md)），不是隔着一层 mock 测「我以为它会
 这样」。全站组件挂的 `data-testid`、硬纪律 5 讲的隐藏 tab 锁定规则，都是照着
 「以后会有 E2E」这个假设写的。
@@ -20,7 +20,7 @@ cd apps/web && pnpm e2e tests/dept-crud.spec.ts      # 只跑一个文件（不�
 ```
 
 🔴 **只跑一个文件时不能写成 `pnpm e2e -- tests/…`。** pnpm 会把 `--` 原样传给 playwright，
-后面的文件名和参数全被忽略，**静默地跑全部 134 条**（十几分钟），看起来只是「这个文件好慢」。
+后面的文件名和参数全被忽略，**静默地跑全量**（2026-12-03 `playwright test --list` 是 297 条 / 64 个文件，本地两个 worker 要二十多分钟），看起来只是「这个文件好慢」。
 实测（2026-10-30）：`pnpm e2e -- tests/dept-crud.spec.ts --list` 跑满 100 秒也没列出东西（它在起服务跑全量）；
 去掉 `--` 立刻 `Total: 2 tests in 1 file`。这一行原来就写的是带 `--` 的版本。
 

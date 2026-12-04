@@ -146,9 +146,7 @@ def test_empty_perm_code_skips_check(permission: dict) -> None:
     asyncio.run(rbac_verify(_request(roles=[_role([_menu(None)])])))
 
 
-def test_excluded_perm_code_skips_check(
-    permission: dict, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_excluded_perm_code_skips_check(permission: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     permission['value'] = 'sys:dept:add'
     monkeypatch.setattr(settings, 'RBAC_ROLE_MENU_EXCLUDE', ['sys:dept:add'])
     asyncio.run(rbac_verify(_request(method='POST', roles=[_role([_menu(None)])])))

@@ -333,6 +333,10 @@ allow-dunder-method-names = ["__tablename__", "__table_args__"]
 [tool.ruff.format]
 docstring-code-format = true
 quote-style = "single"
+# `preview = true` 会让 format 连 Markdown 里的 python 代码块一起管，而 pre-commit 的 ruff-format 钩子
+# 只收 python / pyi / jupyter（ruff-pre-commit 的 `types_or`）—— 本地永远不会修、CI 的 `format --check`
+# 却会红。分册里的代码块是示意（对齐的注释、省略号），不按代码排（#499）
+exclude = ["*.md"]
 
 [tool.tombi]
 toml-version = "v1.1.0"

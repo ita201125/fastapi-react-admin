@@ -43,8 +43,8 @@ jobs:
       - name: typecheck
         run: pnpm typecheck --force
 
-      # 前端没有自动化测试（已知缺口），所以 build 是目前唯一的
-      # 「整个前端还能不能装起来」的信号，别省掉。
+      # 单测（下面的 unit 步）和 E2E（test-e2e job）测的是逻辑和页面，
+      # build 是「整个前端还能不能装起来」的信号，别省掉。
       #
       # 🔴 **跑 `pnpm build`（turbo），不要写 `--filter`**（硬纪律 13）。
       # 原来是 `--filter web` + `--filter @admin/mobile` 两条，于是
@@ -158,6 +158,11 @@ jobs:
       - name: ruff check
         working-directory: apps/api
         run: uvx ruff@0.16.4 check --config pyproject.toml --no-fix backend/
+      # 格式原来只靠本地 pre-commit，而钩子只看本次改动的文件 —— 没装钩子的人提交上来的就一直漂着（#499）。
+      # `--check` 只报不改；Markdown 代码块在 pyproject 的 `[tool.ruff.format] exclude` 里排除了（理由写在那边）
+      - name: ruff format
+        working-directory: apps/api
+        run: uvx ruff@0.16.4 format --config pyproject.toml --check backend/
 
   # 纯文档 PR 不跑 E2E 和两个 pytest：它们要十分钟上下，而文档改动碰不到
   # 它们测的任何东西。文档自己的闸门（`pnpm build` 里的 Astro 构建 + 源码链接检查、
@@ -608,7 +613,7 @@ jobs:
 
   # E2E 拆成 4 个分片并行跑，每片是一台独立的 runner，各带自己的 SQL Server 和 Redis。
   #
-  # 为什么拆：不拆时 292 条用例、2 个 worker，`pnpm e2e` 那一步要 20–28 分钟（2026-11-27 实测两次：
+  # 为什么拆：不拆时（当时 292 条用例，条数只会涨）2 个 worker，`pnpm e2e` 那一步要 20–28 分钟（2026-11-27 实测两次：
   # 用例累计 35.6 / 49.8 分钟，除以 2 个 worker），而别的 job 都在 9 分钟以内 —— PR 等多久全看这一个。
   # 上限一路从 15 放到 20、30、40 分钟（#171 / #445），每次都是撞上了才放。
   # 不靠加 worker：4 核的 runner 已经被 SQL Server、uvicorn、Vite 和两个 Chromium 占满

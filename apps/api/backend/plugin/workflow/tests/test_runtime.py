@@ -110,6 +110,18 @@ def test_short_leave_runs_to_approved(client: TestClient, login: Login, uid: Uid
     # 抄送到了交接人，并且发了站内通知
     cc_items = ok(client.get('/sys/workflow/inbox/cc', headers=login('chenjing')))['items']
     assert pk in [str(i['id']) for i in cc_items]
+
+    # 抄送标记已读（`PUT …/cc-read`，#499 补的）：只动「抄送给我」的那一条；没抄送给他的人调了是空操作
+    def cc_ids(who: str, *, unread: bool) -> list[str]:
+        items = ok(client.get('/sys/workflow/inbox/cc', headers=login(who), params={'unread': unread}))['items']
+        return [str(i['id']) for i in items]
+
+    assert pk in cc_ids('chenjing', unread=True), '前提：抄送进来是未读'
+    ok(client.put(f'/sys/workflow/instances/{pk}/cc-read', headers=login('sunqiang')))
+    assert pk in cc_ids('chenjing', unread=True), '别人标已读不能把陈静的那条也标掉'
+    ok(client.put(f'/sys/workflow/instances/{pk}/cc-read', headers=login('chenjing')))
+    assert pk not in cc_ids('chenjing', unread=True)
+    assert pk in cc_ids('chenjing', unread=False)  # unread=False 是「只看已读」（query_service.cc_me），不是「全部」
     notes = ok(client.get('/sys/notifications', headers=login('chenjing'), params={'category': 3}))['items']
     assert any(pk in (n['link'] or '') for n in notes)
     # 发起人收到「已通过」
