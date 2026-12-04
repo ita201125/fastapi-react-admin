@@ -457,3 +457,65 @@ def test_read_all_and_clear_read_with_more_ids_than_sql_server_takes(
     assert res.json()['data'] >= count
     assert {deleted != 0 for _, _, deleted in _rows_by_title(title)} == {True}
     assert _run_on_test_db(_read_rows) == 0, '删掉的通知，已读标记也要一起清掉'
+
+
+def test_mark_read_racing_another_request_counts_the_clash_as_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#498：「先查再插」—— 查的时候对方还没提交、插的时候撞 `uq_notification_read`，原来 IntegrityError → 500，
+    「全部已读」整批回滚、红点还在。现在撞约束的当已读，其余照插，外层事务还能接着用
+
+    打桩 `get_read_map` 第一次返回空，模拟「查的那一刻对方的行还不可见」；整段最后回滚，不在库里留东西
+    """
+    from backend.plugin.notification.crud.crud_notification import notification_dao
+
+    real_get_read_map = notification_dao.get_read_map
+    calls: list[int] = []
+
+    async def _stale_first(db: AsyncSession, user_id: int, pks: object) -> dict:
+        calls.append(1)
+        return {} if len(calls) == 1 else await real_get_read_map(db, user_id, pks)
+
+    async def _work(db: AsyncSession) -> tuple[int, int, int]:
+        n1, n2 = (Notification(title='pytest 并发已读', content='x', category=0, recipient_id=1) for _ in range(2))
+        db.add_all([n1, n2])
+        await db.flush()
+        db.add(NotificationRead(notification_id=n1.id, user_id=1))  # 「对方」先插进去的那一行
+        await db.flush()
+        monkeypatch.setattr(notification_dao, 'get_read_map', _stale_first)
+        try:
+            inserted = await notification_dao.mark_read(db, 1, [n1.id, n2.id])
+        finally:
+            monkeypatch.setattr(notification_dao, 'get_read_map', real_get_read_map)
+        rows = select(func.count()).select_from(NotificationRead).where(NotificationRead.user_id == 1)
+        n1_rows = (await db.execute(rows.where(NotificationRead.notification_id == n1.id))).scalar_one()
+        n2_rows = (await db.execute(rows.where(NotificationRead.notification_id == n2.id))).scalar_one()
+        await db.rollback()
+        return inserted, n1_rows, n2_rows
+
+    assert _run_on_test_db(_work) == (1, 1, 1)
+    assert len(calls) >= 2, '前提：第一遍插撞了约束，才会重查'
+
+
+def test_mark_read_inserts_in_a_fixed_order() -> None:
+    """#498 评审：两个「全部已读」并发时各按各的顺序插（`get_unread_ids` 不排序），会互相等对方的唯一索引键 → 死锁，
+    `OperationalError` 不被 `except IntegrityError` 接住。插入顺序要和入参顺序无关（按 ID 升序）"""
+    from backend.plugin.notification.crud.crud_notification import notification_dao
+
+    async def _work(db: AsyncSession) -> tuple[list[int], list[int]]:
+        rows = [Notification(title='pytest 已读顺序', content='x', category=0, recipient_id=1) for _ in range(3)]
+        db.add_all(rows)
+        await db.flush()
+        ids = sorted(r.id for r in rows)
+        added: list[int] = []
+        real_add_all = db.add_all
+
+        def _spy(instances: list) -> None:
+            added.extend(i.notification_id for i in instances if isinstance(i, NotificationRead))
+            real_add_all(instances)
+
+        db.add_all = _spy  # type: ignore[method-assign]
+        await notification_dao.mark_read(db, 1, list(reversed(ids)))
+        await db.rollback()
+        return added, ids
+
+    added, ids = _run_on_test_db(_work)
+    assert added == ids, '先断言「有」：确实插了三行，而且按 ID 升序'

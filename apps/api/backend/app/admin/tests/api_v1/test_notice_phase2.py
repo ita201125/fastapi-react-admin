@@ -1213,3 +1213,46 @@ def test_reads_counts_each_tab_once(client: TestClient, token_headers: dict[str,
     assert data['unread_count'] == data['total'] > 0 and data['read_count'] == 0
     counts = [s for s in seen if 'count(' in s.lower() and 'sys_user' in s]
     assert len(counts) == 2, counts
+
+
+# ─── 管理端列表回填发布范围的显示名：IN 要分批（#498） ──────────────────────────
+
+
+def test_admin_list_resolves_audience_names_in_batches(
+    client: TestClient, token_headers: dict[str, str], notices: list[int]
+) -> None:
+    """一页里各公告点名的人合起来过了约 2097 个，SQL Server 上管理端列表每次 500（一条请求最多 2100 个参数）。
+    #472 修了通知插件那一侧，`_audience_items` 漏了。
+
+    PostgreSQL / MySQL 碰不到那个上限，所以不等它报错，直接数：回填显示名的查询每条参数不超过 `IN_BATCH`
+    """
+    from backend.plugin.notification.enums import IN_BATCH
+
+    pk = _create(client, token_headers, notices)
+    admin_id = _id_of(client, User, username='admin')
+    # 一个真人（要查得出名字）+ 一批不存在的 ID（直接写受众表，绕开「点的人要存在」那道写入校验）
+    targets = [admin_id, *range(1, IN_BATCH + 101)]
+
+    async def _seed() -> None:
+        async with async_test_db_session.begin() as db:
+            db.add_all([NotificationAudience(source=f'notice:{pk}', kind='user', target_id=t) for t in targets])
+
+    _call(client, _seed)
+    seen: list[int] = []
+
+    def _record(conn: Any, cursor: Any, statement: str, parameters: Any, *args: Any) -> None:
+        if 'FROM sys_user' in statement and 'sys_user.nickname' in statement:
+            seen.append(len(parameters) if isinstance(parameters, (list, tuple, dict)) else 0)
+
+    event.listen(async_test_engine.sync_engine, 'before_cursor_execute', _record)
+    try:
+        resp = client.get(NOTICES, headers=token_headers, params={'size': 20})
+    finally:
+        event.remove(async_test_engine.sync_engine, 'before_cursor_execute', _record)
+    assert resp.status_code == 200 and resp.json()['code'] == 200, resp.text
+    (item,) = [i for i in resp.json()['data']['items'] if str(i['id']) == str(pk)]
+    assert len(item['audience']) == len(targets)
+    names = {str(a['target_id']): a['name'] for a in item['audience']}
+    assert names[str(admin_id)], '先断言「有」：真人的名字查出来了'
+    assert len(seen) >= 2, seen  # 先断言「有」：确实查了、而且分了批
+    assert max(seen) <= IN_BATCH + 1, seen  # +1：`deleted = 0` 那个参数

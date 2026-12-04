@@ -317,7 +317,13 @@ async def deliver_pending() -> dict[str, int]:
         if not ids:
             break
         for pk in ids:
-            status = await _deliver_one(pk)
+            # 🔴 逐行兜住（#498，同 Webhook 那边 #396）：一行抛异常（抢占 / 读行时库抖一下）原来冲出整轮，
+            # 同批后面的这一轮都不发。抛了的那一行若已抢到，停在 sending，超时后由 reclaim_stale 归成「结果未知」
+            try:
+                status = await _deliver_one(pk)
+            except Exception as e:
+                log.exception(f'通知投递 {pk} 处理时出现意外异常：{e!r}')
+                status = 'error'
             key = status or 'skipped_by_other_worker'
             stats[key] = stats.get(key, 0) + 1
         last_id = ids[-1]

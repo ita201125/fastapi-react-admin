@@ -309,6 +309,24 @@ def test_startup_marks_dependents_of_a_disabled_plugin_disabled(tree: Path) -> N
     assert [_status(n) for n in ('base', 'child', 'grandchild', 'other')] == ['0', '0', '0', '1']
 
 
+def test_capability_plugin_takes_part_in_dependency_resolution(tree: Path) -> None:
+    """#498：能力型插件（没有 `[app]` / `[api]`）过得了校验，但 `parse_plugin_config` 原来只收扩展级 / 应用级 ——
+    别的插件 `depends_on` 它时启动抛「依赖的插件不存在」，它自己的 hooks 也不注册（hooks 按这份清单走）"""
+    _full_plugin(tree, 'user', depends_on=['cap'])
+    (tree / 'cap').mkdir()
+    (tree / 'cap' / '__init__.py').write_text('', encoding='utf-8')
+    (tree / 'cap' / 'plugin.toml').write_text(
+        '[plugin]\nsummary = "x"\nversion = "0.0.1"\ndescription = "x"\nauthor = "x"\ntags = ["other"]\n',
+        encoding='utf-8',
+    )
+    _status('cap', '1')
+    _status('user', '1')
+    ordered = core.get_ordered_enabled_plugins()
+    assert [p.name for p in ordered] == ['cap', 'user']
+    cap = ordered[0]
+    assert (cap.api, cap.routers) == (None, None), '能力型没有路由，路由注入那两个循环要跳过它'
+
+
 def test_git_install_does_not_delete_a_plugin_installed_while_waiting_for_the_lock(
     client: TestClient, tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

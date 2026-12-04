@@ -57,7 +57,11 @@ async def _register_stranger(
     picked = next((candidate for candidate in username_candidates if candidate not in existing_usernames), None)
     if picked is None:
         raise errors.ConflictError(msg=t('error.oauth2.username_exists'))
-    new_sys_user = AddOAuth2UserParam(username=picked, password=None, nickname=nickname, email=email, avatar=avatar)
+    # 🔴 `sys_user.nickname` 非空无默认值：没填 profile name 的 GitHub 账号给的是 None，
+    # 原样写进去是 IntegrityError（不是业务异常，回调的回落接不住 → API 域名上的 500，#498）
+    new_sys_user = AddOAuth2UserParam(
+        username=picked, password=None, nickname=nickname or picked, email=email, avatar=avatar
+    )
     # 数据变更审计（#260）：第三方登录首次建的号记成「第三方登录」来源（没有登录用户，操作人留空）
     with data_change_source('oauth2', source.value):
         created = await user_dao.add_by_oauth2(db, new_sys_user, role_code=settings.OAUTH2_AUTO_REGISTER_ROLE)
@@ -122,6 +126,11 @@ class OAuth2Service:
                 email = None
             if email:
                 sys_user = await user_dao.check_email(db, email)
+                # 🔴 邮箱的主人已经绑过同一来源的另一个账号：再插一行就撞
+                # `(user_id, source, deleted)` 唯一约束 → IntegrityError → 500（#498）。
+                # 个人中心的绑定流程先查了 `check_binding`，登录这一支原来漏了
+                if sys_user and await user_social_dao.check_binding(db, sys_user.id, source.value):
+                    raise errors.AuthorizationError(msg=t('error.oauth2.email_owner_bound_other', source=source.value))
 
             # 创建系统用户
             if not sys_user:
