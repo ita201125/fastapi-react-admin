@@ -15,7 +15,7 @@
 
 # 钉 digest 的理由见 apps/api/Dockerfile.prod 顶部（issue #66）：
 # 标签给人读，digest 是真相；升级时两者一起换，一次显式提交。
-FROM node:22-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5 AS builder
+FROM node:25-bookworm-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS builder
 RUN corepack enable && corepack prepare pnpm@11.21.0 --activate
 WORKDIR /repo
 
