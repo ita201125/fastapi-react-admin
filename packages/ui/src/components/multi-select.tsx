@@ -9,6 +9,8 @@ import { Checkbox } from "@admin/ui/components/checkbox"
 import { Separator } from "@admin/ui/components/separator"
 import { cn } from "@admin/ui/lib/utils"
 
+import { bulkToggle } from "./multi-select-state"
+
 /**
  * 多选下拉。
  *
@@ -89,8 +91,6 @@ function MultiSelect({
   const labelOf = React.useCallback((v: string) => byValue.get(v)?.label ?? v, [byValue])
 
   const withSearch = searchable ?? options.length > SEARCHABLE_FROM
-  const enabled = React.useMemo(() => options.filter((o) => !o.disabled).map((o) => o.value), [options])
-  const allOn = enabled.length > 0 && enabled.every((v) => selected.includes(v))
 
   return (
     <ComboboxPrimitive.Root
@@ -165,14 +165,12 @@ function MultiSelect({
               <>
                 <Separator />
                 <div className="flex items-center justify-between gap-2 p-1">
-                  <button
-                    type="button"
-                    data-testid={testId && `${testId}-all`}
-                    className="rounded-sm px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                    onClick={() => onValueChange(allOn ? [] : enabled)}
-                  >
-                    {allOn ? t("取消全选") : t("全选")}
-                  </button>
+                  <MultiSelectToggleAll
+                    byValue={byValue}
+                    selected={selected}
+                    onValueChange={onValueChange}
+                    testId={testId && `${testId}-all`}
+                  />
                   <span className="px-2 text-xs text-muted-foreground">
                     {t("已选 {{n}} 项", { n: selected.length })}
                   </span>
@@ -194,6 +192,41 @@ function MultiSelect({
         </ComboboxPrimitive.Positioner>
       </ComboboxPrimitive.Portal>
     </ComboboxPrimitive.Root>
+  )
+}
+
+/**
+ * 「全选 / 取消全选」。拆成子组件是为了在 Root 的 context 里拿到**过滤后**的条目 ——
+ * 全选只作用于搜索框筛剩的那几项，见 `multi-select-state.ts`
+ */
+function MultiSelectToggleAll({
+  byValue,
+  selected,
+  onValueChange,
+  testId,
+}: {
+  byValue: Map<string, MultiSelectOption>
+  selected: readonly string[]
+  onValueChange: (value: string[]) => void
+  testId?: string
+}) {
+  const t = useT()
+  const filtered = ComboboxPrimitive.useFilteredItems<string>()
+  const visibleEnabled = React.useMemo(
+    () => filtered.filter((v) => byValue.has(v) && !byValue.get(v)!.disabled),
+    [filtered, byValue]
+  )
+  const { allOn, next } = bulkToggle(selected, visibleEnabled)
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      disabled={visibleEnabled.length === 0}
+      className="rounded-sm px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+      onClick={() => onValueChange(next)}
+    >
+      {allOn ? t("取消全选") : t("全选")}
+    </button>
   )
 }
 

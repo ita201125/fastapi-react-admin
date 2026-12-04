@@ -139,6 +139,12 @@ return or_(and_(*where_and_list), or_(*where_or_list))
 （`user_verify` 抛异常时还没拿到用户）。**实测证据**：`app/admin/tests/api_v1/test_my_login_logs.py` 第一版按 uuid 查，
 红在 `assert {1} == {0, 1}`（刚才那次失败不在）；改成全等后 3 条过，再把全等改回 `LIKE` → 「只回自己的」那条红。
 
+**#492：数据规则元数据接口补权限校验。** `GET /sys/data-rules/models`、`/models/{model}/columns`、`/value-template-variables`
+（编辑规则表单的下拉数据）原来只挂 `DependsJwtAuth`，现在和同文件的列表接口一样要 `data:rule:list` + `DependsRBAC`；
+前端只有规则表单（`rule-form.tsx`）在用，它由 `data:rule:add` / `edit` 打开。⚠️ 自建角色只给了 add / edit、没给 `data:rule:list` 的，
+表单下拉取数会 403，补上 list 即可；种子里没有非超管角色持有任何 `data:rule:*`（查过 `fba_test` 的 `sys_role_menu`），所以没写数据迁移。**实测证据**：`test_read_endpoint_rbac_gaps.py::test_data_rule_metadata_endpoints_require_the_list_code`
+（STAFF 三条 403、超管三条 200 且有内容）；接口文件换回 main 的版本 → 红在 `assert 200 == 403`。
+
 ### 已修：三个让接口直接 500 的坑
 
 - 🔴 **`UniversalStr` / `UniversalText` 必须显式写 `python_type`。**

@@ -135,6 +135,16 @@ const ALLOW = new Map(Object.entries({
   'apps/api/.pre-commit-config.yaml': '同上，带路径前缀引用时是另一个 token，一起豁免',
   'scripts/deploy-prod.mjs': '已被 deploy/prod.sh 取代（它假设部署机上有整个仓库）；文档在讲这个假设为什么不成立',
   'driver.js': 'npm 包名（功能引导用的 tour 库），不是仓库里的路径 —— 只是长得像文件名',
+  // ↓ #492 把 .sh / .conf / .html / Dockerfile / 点开头的路径纳入检查时，存量里认出来的非仓库路径
+  '.git/hooks/': 'git 自己的目录，不进版本库；根 CLAUDE.md 讲的正是「它不进版本库，所以要显式装钩子」',
+  '.expo/': 'expo start 的生成目录，在 .gitignore 里；mobile 分册讲的正是「CI 上它不存在」',
+  '.expo/types/router.d.ts': '同上，typed routes 的生成声明',
+  '.d.ts': '说的是「声明文件」这类扩展名，不是路径',
+  '.claude/worktrees/': '子代理运行时建的 worktree 目录，不进 git；scripts 分册讲的正是扫描器要跳过它',
+  'print.html': '桌面端 preload 暴露的方法名（`window.desktop.print.html`），不是文件',
+  'docs.conf': '部署机上宝塔 nginx 的站点配置，不在仓库里',
+  'Todo.dc.html': '#202 的设计稿，从没进过仓库；dashboard 分册标的是出处',
+  'TodoAdmin.dc.html': '同上',
 }))
 
 /** 章节标题 → 所在上下文文件。用来判「见「XXX」」指的那一节还在不在、在不在同一份 */
@@ -165,7 +175,10 @@ function stripFences(text) {
   })
 }
 
-const PATHISH = /^[\w@][\w./@-]*\.(tsx?|jsx?|mjs|py|json|css|sql|ya?ml|toml|md)$|^[\w@][\w./@-]*\/$/
+// 🔴 部署分册引用最多的 `.sh` / `.conf` / `Dockerfile*` / `.github/…` 原来一类都不认（#492）：
+// 指向不存在的文件也不会红。扩的时候按「先跑一遍看存量」定豁免，见 scripts 分册「ctx:check」那节
+const PATHISH =
+  /^\.?[\w@][\w./@-]*\.(tsx?|jsx?|mjs|py|json|css|sql|ya?ml|toml|mdx?|sh|conf|html)$|^\.?[\w@][\w./@-]*\/$|^(?:\.?[\w@][\w./@-]*\/)?Dockerfile(?:\.\w+)?$/
 
 /** `ui/components/table.tsx` 要能对上 `packages/ui/src/components/table.tsx` —— 
  *  文档里的路径普遍省略 packages/ 和 src/，所以按「路径段有序子序列」匹配。 */

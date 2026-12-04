@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../../shell/confirm-dialog'
 import { PageHeader } from '../../shell/page-header'
 import { BulkBar, RefreshButton, ResetButton } from '../_shared/filters'
 import { listState, usePageRecovery } from '../_shared/list-query'
+import { deselect } from '../_shared/row-selection'
 import { useQuerySearch } from '../_shared/use-query-search'
 import { noticeKeys, noticesQuery, useDeleteNotices, type Notice, type NoticeListParams } from './api'
 import { COLUMN_LABELS, buildColumns } from './columns'
@@ -325,6 +326,8 @@ export function NoticePage({
           setDeleteError(null)
           try {
             await delOne.mutateAsync([pendingDelete.id])
+            // 删掉的那条要从选中里剔除，否则批量条还算着它（#494）
+            setRowSelection(deselect([pendingDelete.id]))
             setPendingDelete(null)
           } catch (e) {
             setDeleteError(e instanceof Error ? e.message : t('删除失败'))
@@ -341,6 +344,7 @@ export function NoticePage({
         destructive
         pending={del.isPending}
         onConfirm={async () => {
+          // 一次请求、全成全败：成功才清选中，失败时选中留着好重试
           try {
             await del.mutateAsync(selectedIds)
             setRowSelection({})

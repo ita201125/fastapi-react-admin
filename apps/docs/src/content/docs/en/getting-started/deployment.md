@@ -33,11 +33,22 @@ chown 1000:1000 .env.server && chmod 600 .env.server
 # Machine-specific values go here; the compose file stays byte-identical to the repo
 cat > .env <<'EOF'
 FBA_ENV_FILE=./.env.server
+FBA_WEB_BIND=127.0.0.1
 FBA_WEB_PORT=8080
 EOF
 
-bash prod.sh pull && bash prod.sh up
+bash prod.sh pull
+
+# Once, on a new database: create tables, load the initial data, set the admin password
+# (without the variable it asks in the terminal)
+FBA_INIT_ADMIN_PASSWORD='<strong password>' bash prod.sh init
+
+bash prod.sh up
 ```
+
+`FBA_WEB_BIND=127.0.0.1` keeps the web port reachable from the host only, with a reverse proxy on the same machine (nginx, Caddy) facing the internet. Drop the line if nothing sits in front and the port must be public (unset, it listens on every IPv4 and IPv6 address). The older form with the address inside `FBA_WEB_PORT` (as in `127.0.0.1:8080`) still works; `prod.sh` asks you to split it, and the next minor release drops it.
+
+`prod.sh init` only runs on an empty database: if any table exists it refuses and deletes nothing. If you skip it, the migration step of `prod.sh up` stops and tells you to run it first — migrations only apply changes on top of an existing schema and can't build the whole schema from nothing.
 
 `prod.sh` refuses to start if the config file is missing, readable by group or others, or still contains `CHANGE_ME`. TLS is left to whatever sits in front (a load balancer, Caddy, an nginx reverse proxy): the stack exposes one plain HTTP port.
 
@@ -56,6 +67,7 @@ Back up the database before the first deployment against an existing one.
 - [ ] The admin password is the strong one set during initialization, not the demo's `123456`
 - [ ] The database is backed up before the first deployment against it, and scheduled backups exist
 - [ ] TLS is provided by the reverse proxy or load balancer, and HTTP redirects to HTTPS
+- [ ] With the reverse proxy on the same machine, `.env` sets `FBA_WEB_BIND=127.0.0.1`, so the plain-HTTP web port is only reachable by that proxy, not from outside
 - [ ] External monitoring probes `/api/health/status`, not `/healthz`
 - [ ] Log retention meets your compliance requirements. Login and operation logs are kept for 180 days by default, because China's Cybersecurity Law requires network logs to be kept for at least six months. To change it, edit the `days` argument of 清理历史日志 (prune old logs) under Scheduler → Task scheduling; data change records have their own retention setting under System config → Logs. An operation log row averages about 2 KB, so 10,000 rows a day for 180 days is roughly 4 GB; plan disk space accordingly
 - [ ] You noted the current image tag (`sha-<commit>`) so you know what to roll back to

@@ -119,3 +119,11 @@ Tiptap v3 把 `useEditor` 的 `shouldRerenderOnTransaction` 默认改成了 `fal
 **修法**：`link-href.ts` 的 `normalizeLinkHref()`：站内地址（`/` `#` `?` `.` 开头）、已带协议的原样留；像邮箱的补 `mailto:`；其余补 `https://`。
 ⚠️ 「主机:端口」不是协议（`localhost:8080`），但主机要求带点或是 localhost —— 第一版没这个要求，`tel:10086` 被当成主机端口补成了 `https://tel:10086`
 （**实测证据**：`link-href.test.ts` 第一版红在这一条；`javascript:` 原样交给 Tiptap 拒，不包成 `https://javascript:…`）。
+
+### 🔴 上传途中编辑器被销毁：await 之后先判 `editor.isDestroyed`（#494）
+
+**症状**（读代码推断，没复现过）：贴一张图、上传还没回来就关掉抽屉 → 控制台一条未处理的 rejection；那张图已经落库但没进任何正文（孤儿文件）。
+**根因**：`handleFiles` 在 `await images.upload(file)` 之后对已销毁的编辑器 `dispatch`，抛了进 `catch`，`catch` 里再 `dispatch` 一次再抛。
+**修法**：每个文件开始前、`await` 之后、`catch` 里都先判 `editor.isDestroyed`，是就 `break` —— 剩下的文件也不传了（多传只多几个孤儿）。
+⚠️ **已经传上去的那一张仍是孤儿**：和「贴进来又删掉、没保存」是同一类，`RichTextImages` 没有「丢弃」口子（删文件要 `sys:file:del`，上传者未必有），没做。
+**实测证据**：无单测（编辑器生命周期在 node 环境里起不来），只有类型检查；推断，待浏览器验证。

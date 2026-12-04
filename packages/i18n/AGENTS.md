@@ -215,6 +215,14 @@ platform 在 `auth/queries.ts` 拿到 `/me` 时两边一起设）。`pnpm arch:c
 和新登录的 ISO 并存，要等 token 过期才换完。没有兜底的话这些旧值会被
 `new Date()` 按浏览器时区解释 —— 非东八区的机器上整体偏移几小时。
 
+### 🔴 浏览器不认识的显示时区：设的时候先试一次，不认就回落浏览器时区（#494）
+
+**症状**：个人中心选了一个时区，之后凡是显示时间的页签都进错误块 —— `new Intl.DateTimeFormat({ timeZone })` 抛 `RangeError`。
+**根因**：`setDisplayTimeZone` 不校验就存；后端按 Python `zoneinfo` 校验，旧浏览器 / 旧 Electron 的 ICU 是另一份库（两份不同步是推断，没在旧浏览器上复现）。
+**修法**：`setDisplayTimeZone` 先 `isSupportedTimeZone(tz)`，失败回落浏览器时区；`packages/ui` 的 `setDateTimePickerTimeZone`（`lib/wall-clock.ts`）同样处理 —— 两份显示时区要一起改。
+**实测证据**（2026-12-03）：`platform/src/auth/display-timezone.test.ts` 2 条、`ui/src/lib/wall-clock.test.ts` 新增 1 条（`'Not/AZone'` 存进来后 `formatDateTime` / `wallNow` 不抛）；两处各自退回不校验，各红 1 条。
+⚠️ 回落之后**界面上要说实话**：个人中心时区提示原来比的是存的时区（「界面按上面选的显示」），回落时就是假话。改成比 `getDisplayTimeZone()`（`profile/timezone-notice.ts`），存的 ≠ 生效的就提示「这台设备不支持，暂按系统时区显示」（#501 评审；单测 3 条，变异「比存的」红 1，页面只有类型检查）。
+
 ### 校验器（`pnpm i18n:check`，`pnpm i18n:fix` 自动修）
 
 规则挑自 Rocket.Chat 的 `check.mts`：

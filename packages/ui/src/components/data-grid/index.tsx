@@ -42,6 +42,7 @@ import { cn } from "@admin/ui/lib/utils"
 import { DataGridBulkBar } from "./bulk-bar"
 import { cellStyle, pinnedClass } from "./columns"
 import { DataGridColumnFilter } from "./column-filter"
+import { moveGridFocus, type GridFocus } from "./focus"
 import { GRID_DENSITY, type GridDensity } from "./density"
 import { DataGridPagination, type GridPagination } from "./pagination"
 import { DataGridToolbar, type GridToolbarCaps } from "./toolbar"
@@ -211,25 +212,28 @@ export function DataGrid({
       ? virtualizer.getTotalSize() - vItems[vItems.length - 1]!.end
       : 0
   const bodyRows = virtualOn ? vItems.map((v) => centerRows[v.index]) : centerRows
+  /** 第 i 个渲染行在**全部**行里的下标 —— 斑马纹要按它算，窗口下标每滚一行翻一次（#494） */
+  const bodyIndex = (i: number) => (virtualOn ? (vItems[i]?.index ?? i) : i)
 
   // ── 键盘导航 ────────────────────────────────────────────────────────────────
-  const [focus, setFocus] = React.useState<{ r: number; c: number } | null>(null)
+  // 焦点按行 id 记、在全部行里走（不是虚拟窗口里那几行），见 `focus.ts`
+  const [focus, setFocus] = React.useState<GridFocus | null>(null)
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!keyboardNav || bodyRows.length === 0) return
-    const cur = focus ?? { r: 0, c: 0 }
+    if (!keyboardNav || centerRows.length === 0) return
     const move = (dr: number, dc: number) => {
       e.preventDefault()
-      setFocus({
-        r: Math.max(0, Math.min(bodyRows.length - 1, cur.r + dr)),
-        c: Math.max(0, Math.min(leafCount - 1, cur.c + dc)),
-      })
+      const next = moveGridFocus(centerRows.map((row) => row.id), focus, dr, dc, leafCount)
+      if (!next) return
+      setFocus(next.focus)
+      if (virtualOn) virtualizer.scrollToIndex(next.index)
     }
+    const focusedRow = focus ? centerRows.find((row) => row.id === focus.rowId) : undefined
     if (e.key === "ArrowDown") move(1, 0)
     else if (e.key === "ArrowUp") move(-1, 0)
     else if (e.key === "ArrowRight") move(0, 1)
     else if (e.key === "ArrowLeft") move(0, -1)
-    else if (e.key === "Enter" && focus) { e.preventDefault(); onRowActivate?.(bodyRows[focus.r]) }
-    else if (e.key === " " && focus) { e.preventDefault(); bodyRows[focus.r]?.toggleSelected?.() }
+    else if (e.key === "Enter" && focusedRow) { e.preventDefault(); onRowActivate?.(focusedRow) }
+    else if (e.key === " " && focusedRow) { e.preventDefault(); focusedRow.toggleSelected?.() }
   }
 
   // ── 列拖拽（原生 HTML5 DnD：表头是 <th>，套 dnd-kit 反而要拆表格结构） ──────────
@@ -311,7 +315,7 @@ export function DataGrid({
         <>
           {topRows.map((r, i) => <GridRow key={`t-${r.id}`} row={r} index={i} pinnedEdge="top" {...rowProps} />)}
           {padTop > 0 && <tr style={{ height: padTop }} aria-hidden />}
-          {bodyRows.map((r, i) => <GridRow key={r.id} row={r} index={i} {...rowProps} />)}
+          {bodyRows.map((r, i) => <GridRow key={r.id} row={r} index={bodyIndex(i)} {...rowProps} />)}
           {padBottom > 0 && <tr style={{ height: padBottom }} aria-hidden />}
           {bottomRows.map((r, i) => <GridRow key={`b-${r.id}`} row={r} index={i} pinnedEdge="bottom" {...rowProps} />)}
         </>
@@ -403,9 +407,18 @@ export function DataGrid({
                         onPointerDown={(e: React.PointerEvent) => {
                           e.stopPropagation()
                           resizing.current = true
+                          // 🔴 复位挂在 window 上（#494）：拖列宽时鼠标几乎总在手柄外松开，
+                          // 手柄自己的 onPointerUp 收不到，`resizing` 就一直是 true ——
+                          // 之后表头的拖拽换列序全被上面的 onDragStart 挡掉
+                          const done = () => {
+                            resizing.current = false
+                            window.removeEventListener("pointerup", done)
+                            window.removeEventListener("pointercancel", done)
+                          }
+                          window.addEventListener("pointerup", done)
+                          window.addEventListener("pointercancel", done)
                           h.getResizeHandler?.()(e)
                         }}
-                        onPointerUp={() => { resizing.current = false }}
                         onDoubleClick={() => h.column.resetSize?.()}
                         className="absolute inset-y-0 -end-1 z-10 w-2 cursor-col-resize touch-none opacity-0 group-hover/head:opacity-100"
                       >
@@ -532,12 +545,12 @@ function PlainGridRow({
   const inner = (
     <>
       {row.getVisibleCells().map((cell: any, ci: number) => {
-        const focused = keyboardNav && focus?.r === index && focus?.c === ci
+        const focused = keyboardNav && focus?.rowId === row.id && focus?.c === ci
         return (
           <TableCell
             key={cell.id}
             style={cellStyle(cell.column)}
-            onClick={keyboardNav ? () => setFocus({ r: index, c: ci }) : undefined}
+            onClick={keyboardNav ? () => setFocus({ rowId: row.id, c: ci }) : undefined}
             className={cn(
               density.cell,
               "relative",

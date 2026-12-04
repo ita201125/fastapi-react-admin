@@ -79,9 +79,30 @@ function resolveBrowserTimeZone(): string {
   }
 }
 
-/** 设置显示时区（IANA 标识，如 `'Asia/Shanghai'`）。传空值则回落到浏览器时区 */
+/**
+ * 这个运行环境的 `Intl` 认不认这个时区。
+ *
+ * 后端按 Python `zoneinfo` 校验时区，浏览器 / Electron 用的是自己那份 ICU —— 两份库
+ * 不同步（旧浏览器、旧 Electron 没有新近改名 / 新增的时区）。不认的时区一旦存进来，
+ * 之后每次 `new Intl.DateTimeFormat({ timeZone })` 都抛 RangeError（#494）。
+ */
+export function isSupportedTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 设置显示时区（IANA 标识，如 `'Asia/Shanghai'`）。传空值则回落到浏览器时区。
+ *
+ * 🔴 浏览器不认的时区也回落到浏览器时区（#494）—— 不校验就存的话，
+ * 凡是显示时间的地方都抛 RangeError，所有页签进错误块，而起因只是个人中心里的一个设置。
+ */
 export function setDisplayTimeZone(tz: string | null | undefined): void {
-  displayTimeZone = tz || resolveBrowserTimeZone()
+  displayTimeZone = tz && isSupportedTimeZone(tz) ? tz : resolveBrowserTimeZone()
 }
 
 export function getDisplayTimeZone(): string {
