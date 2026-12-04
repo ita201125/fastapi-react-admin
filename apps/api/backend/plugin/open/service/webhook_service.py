@@ -56,8 +56,21 @@ async def _get_app(db: AsyncSession, app_id: int) -> OpenApp:
     return app
 
 
-async def _check(app: OpenApp, obj: WebhookSchemaBase) -> None:
-    """保存前的三道检查。每一道漏掉的表现都是「端点存上了，就是收不到东西」，看起来像网络问题"""
+async def _check(app: OpenApp, obj: WebhookSchemaBase, *, events: bool = True, target: bool = True) -> None:
+    """保存前的三道检查。每一道漏掉的表现都是「端点存上了，就是收不到东西」，看起来像网络问题
+
+    :param events: 查事件名和 scope（编辑时只在事件变了 / 从停用改成启用时查）
+    :param target: 查地址（DNS + 公网判定；编辑时只在地址变了 / 从停用改成启用时查）
+    """
+    if events:
+        _check_events(app, obj)
+    if target:
+        problem = await check_target(obj.url)
+        if problem:
+            raise errors.RequestError(msg=t('error.open.webhook_url_invalid', reason=problem))
+
+
+def _check_events(app: OpenApp, obj: WebhookSchemaBase) -> None:
     unknown = unknown_patterns(obj.events)
     if unknown:
         raise errors.RequestError(msg=t('error.open.webhook_events_unknown', events='、'.join(unknown)))
@@ -73,9 +86,6 @@ async def _check(app: OpenApp, obj: WebhookSchemaBase) -> None:
                 events='、'.join(e for evs in missing.values() for e in evs),
             )
         )
-    problem = await check_target(obj.url)
-    if problem:
-        raise errors.RequestError(msg=t('error.open.webhook_url_invalid', reason=problem))
 
 
 def _apply_status(row: OpenWebhook, status: int) -> None:
@@ -139,7 +149,17 @@ class WebhookService:
 
     async def update(self, *, db: AsyncSession, pk: int, obj: UpdateWebhookParam) -> None:
         row = await self.get(db=db, pk=pk)
-        await _check(await _get_app(db, row.app_id), obj)
+        # 🔴 只在「这次保存会让它按新配置开始投」时才查（#498）：对方域名下线（NXDOMAIN）之后，
+        # 管理员想先停用 / 改个名，原来每次都重新解析一遍地址，被 400 `dns_failed` 拒 ——
+        # 界面上启停只有这一条路，剩下只能删端点（连带硬删全部投递记录）或等自动停用
+        enabling = obj.status == 1 and row.status != 1
+        events_changed = sorted(obj.events) != sorted(json.loads(row.events or '[]'))
+        await _check(
+            await _get_app(db, row.app_id),
+            obj,
+            events=events_changed or enabling,
+            target=obj.url != row.url or enabling,
+        )
         row.name, row.url, row.remark = obj.name, obj.url, obj.remark
         row.events = json.dumps(obj.events, ensure_ascii=False)
         _apply_status(row, obj.status)

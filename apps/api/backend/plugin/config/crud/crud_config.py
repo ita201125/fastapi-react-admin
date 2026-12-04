@@ -87,7 +87,8 @@ class CRUDConfig(DataScopedCRUD[Config]):
         if type is not None:
             filters['type__like'] = f'%{type}%'
 
-        return await self.select_order('created_time', 'desc', **filters)
+        # 决胜列 id（#498）：种子 / 迁移一次插的行 `created_time` 相同，翻页的行序不确定，可能重复或漏行
+        return await self.select_order(['created_time', 'id'], ['desc', 'desc'], **filters)
 
     async def create(self, db: AsyncSession, obj: CreateConfigParam) -> None:
         """

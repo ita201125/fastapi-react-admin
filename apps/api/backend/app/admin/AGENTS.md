@@ -47,6 +47,10 @@ requirements 先接 `\` 续行（不接的话锁哈希的写法每次启动都�
 **实测证据**：`test_plugin_lifecycle.py` 新增 7 条，撤掉修复跑一遍 7 条全红 —— 必需插件 Redis 里仍是 `'0'`；依赖方状态 `['0','1','1','1']`；
 git 那条抛 `ServerError` 且目录被删；卸载被依赖的插件 `code 200`；续行那条 `False`；`FileNotFoundError` 冲出来；`.env` 末尾留着「# 真密钥」。
 
+🔴 **能力型插件（没有 `[app]` / `[api]`）校验放行、加载侧原来不认**（#498）：`parse_plugin_config` 只产出扩展级 / 应用级条目，别的插件 `depends_on` 它时
+启动抛「依赖的插件不存在」、API 起不来，它的 `hooks.py` 也不注册（hooks 按 `get_ordered_enabled_plugins` 走）。现在返回第三个列表（路由字段为空），依赖解析、hooks、`build_final_router` 都用全量。
+**实测证据**：`test_plugin_lifecycle.py::test_capability_plugin_takes_part_in_dependency_resolution`；`get_ordered_enabled_plugins` 不并入能力型 → 红。`build_final_router` 那一处只读过代码、没有单独的测试。
+
 ## 用户快照：刷新身份查询与提交后清理（#313）
 
 🔴 **受限用户带有效 Bearer 调 `/auth/refresh`，会误报「账号已停用」并撤销会话。**

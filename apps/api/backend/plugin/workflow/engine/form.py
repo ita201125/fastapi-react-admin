@@ -76,7 +76,15 @@ def _check(field: dict[str, Any], v: Any) -> tuple[Any, str | None]:  # ruff:ign
             return v, f'不能超过 {_MAX_TEXT} 个字'
         return v, None
     if t == 'number':
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return v, '应为数字'
+        # 🔴 超出 float 范围的 JSON 整数（400 位）让 `isfinite` 抛 OverflowError，
+        # 调用方只接 FormDataError → 500（#498）。和 sNaN、'1e30' 金额同一个物种：归成「应为数字」
+        try:
+            finite = math.isfinite(v)
+        except OverflowError:
+            finite = False
+        if not finite:
             return v, '应为数字'
         return v, None
     if t == 'amount':

@@ -224,6 +224,30 @@ class TestFanOut:
         finally:
             run_db(lambda db: _hard_delete_dept(db, dept_id))
 
+    def test_scope_revoked_endpoint_can_still_be_disabled(
+        self, client: TestClient, token_headers: dict[str, str], subscribed: dict[str, Any]
+    ) -> None:
+        """#498：应用收回了 dept:read 之后，订阅 dept.* 的端点停用 / 改名不该被 scope 检查挡住；改回启用照旧要查"""
+        app, hook = subscribed['app'], subscribed['hook']
+        detail = client.get(f'/open-apps/{app["id"]}', headers=token_headers).json()['data']
+        body = {
+            k: detail[k]
+            for k in ('name', 'scopes', 'ip_whitelist', 'rate_per_minute', 'expire_time', 'status', 'remark')
+        }
+        res = client.put(f'/open-apps/{app["id"]}', headers=token_headers, json={**body, 'scopes': ['user:read']})
+        assert res.json()['code'] == 200
+        current = client.get(f'{HOOKS}/{hook["id"]}', headers=token_headers).json()['data']
+        hook_body = {k: current[k] for k in ('name', 'url', 'events', 'remark')}
+
+        def put(**changes: Any) -> dict[str, Any]:
+            return client.put(f'{HOOKS}/{hook["id"]}', headers=token_headers, json={**hook_body, **changes}).json()
+
+        res = put(status=0, name=f'{CODE_PREFIX}停用')
+        assert res['code'] == 200, res
+        assert (hook_row(hook['id']).status, hook_row(hook['id']).name) == (0, f'{CODE_PREFIX}停用')
+        res = put(status=1)
+        assert res['code'] == 400, res
+
     def test_disabled_endpoint_gets_nothing(
         self, client: TestClient, token_headers: dict[str, str], subscribed: dict[str, Any]
     ) -> None:
@@ -1032,6 +1056,38 @@ class TestSsrf:
             },
         ).json()
         assert res['code'] == 400 and 'blocked_address' in res['msg']
+
+    def test_an_endpoint_whose_domain_is_gone_can_still_be_disabled_and_renamed(
+        self, client: TestClient, token_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#498：对方域名下线（NXDOMAIN）之后，停用 / 改名原来被 400 `dns_failed` 拒 —— 界面上启停只有这一条路。
+        地址变了、从停用改回启用时照旧要查"""
+        app = create_app(client, token_headers)
+        hook = create_hook(client, token_headers, app['id'], url='https://hooks.example.test/x')
+
+        async def _nxdomain(host: str, port: int) -> list[str]:  # ruff: ignore[unused-async]
+            raise OSError(f'[Errno -2] Name or service not known: {host}')
+
+        monkeypatch.setattr(webhook_delivery, '_resolve', _nxdomain)
+        current = client.get(f'{HOOKS}/{hook["id"]}', headers=token_headers).json()['data']
+        body = {k: current[k] for k in ('name', 'url', 'events', 'remark')}
+
+        def put(**changes: Any) -> dict[str, Any]:
+            return client.put(f'{HOOKS}/{hook["id"]}', headers=token_headers, json={**body, **changes}).json()
+
+        res = put(status=0)
+        assert res['code'] == 200, res
+        assert hook_row(hook['id']).status == 0
+        res = put(status=0, name=f'{CODE_PREFIX}改名')
+        assert res['code'] == 200, res
+        assert hook_row(hook['id']).name == f'{CODE_PREFIX}改名'
+
+        # 照旧要查的两种：改回启用 · 换地址
+        res = put(status=1)
+        assert res['code'] == 400 and 'dns_failed' in res['msg'], res
+        res = put(status=0, url='https://other.example.test/x')
+        assert res['code'] == 400 and 'dns_failed' in res['msg'], res
+        assert (hook_row(hook['id']).status, hook_row(hook['id']).url) == (0, 'https://hooks.example.test/x')
 
     @pytest.mark.parametrize('host', ['a..b.example.test', 'a' * 64 + '.example.test'])
     def test_hostnames_dns_cannot_encode_are_refused_not_raised(

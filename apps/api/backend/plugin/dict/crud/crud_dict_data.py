@@ -105,7 +105,8 @@ class CRUDDictData(DataScopedCRUD[DictData]):
         if type_id is not None:
             filters['type_id'] = type_id
 
-        return await self.select_order('sort', 'asc', **filters)
+        # 决胜列 id（#498）：`sort` 并列时（默认都是 0）翻页的行序不确定，可能重复或漏行
+        return await self.select_order(['sort', 'id'], ['asc', 'asc'], **filters)
 
     async def get_by_label_and_type_code(self, db: AsyncSession, label: str, type_code: str) -> DictData | None:
         """

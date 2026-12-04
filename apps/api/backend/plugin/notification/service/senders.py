@@ -66,6 +66,10 @@ def classify_smtp_error(exc: BaseException) -> tuple[Outcome, str]:
     import aiosmtplib
 
     if isinstance(exc, aiosmtplib.SMTPRecipientsRefused):
+        # RCPT 阶段被拒。它不是 SMTPResponseException 的子类、自己身上没有码，码在每个收件人上：
+        # 450 / 451 / 452（灰名单 · 限流 · 邮箱临时满）是临时的，有一个 4xx 就重试（#498）
+        if any(400 <= getattr(r, 'code', 0) < 500 for r in exc.recipients):
+            return Outcome.retryable, 'smtp_busy'
         return Outcome.permanent, 'recipient_refused'
     if isinstance(exc, aiosmtplib.SMTPResponseException):
         # 5xx 永久（550 收件人不存在 / 535 认证失败 / 553 地址非法）；4xx 是对方的临时状态（421 / 450 / 451）
@@ -116,6 +120,7 @@ _SMS_OUTCOME: dict[str, Outcome] = {
 
 
 async def send_sms(row: NotificationDelivery, kind: NotificationKind) -> SendResult:
+    from backend.common.exception import errors
     from backend.plugin.sms.errors import SmsSendError
     from backend.plugin.sms.service.sms_service import sms_service
 
@@ -124,19 +129,27 @@ async def send_sms(row: NotificationDelivery, kind: NotificationKind) -> SendRes
         # 注册表那一层已经拦过；走到这里说明类型定义在投递行写下之后被改了
         return SendResult(Outcome.permanent, f'通知类型 {kind.code} 不再支持短信', 'kind_changed', None, _ms(started))
     try:
-        result = await sms_service.send(
-            phone=row.address or '',
-            template=kind.sms_template,
-            params=dict(kind.sms_params(row.title, row.content)),
-        )
+        params = dict(kind.sms_params(row.title, row.content))
+    except Exception as e:
+        # 通知类型自己的回调出错（KeyError 之类）：使用方的 bug，再试也一样。
+        # 放进下面那个 try 的话会被当成瞬时异常重试 4 次、拖约 2.5 小时（#498 评审）
+        log.error(f'通知短信 {row.id} 的类型 {kind.code} 组装短信参数失败：{e!r}')
+        return SendResult(Outcome.permanent, repr(e)[:2000], 'bad_params', None, _ms(started))
+    try:
+        result = await sms_service.send(phone=row.address or '', template=kind.sms_template, params=params)
     except SmsSendError as e:
         outcome = _SMS_OUTCOME.get(e.kind, Outcome.retryable)
         ref = str(e.log_id) if e.log_id is not None else None
         return SendResult(outcome, e.msg[:2000], e.kind, ref, _ms(started))
+    except errors.BaseExceptionError as e:
+        # 业务异常（厂商不存在 · 密钥未配之类）：配置问题，再试也一样
+        log.error(f'通知短信 {row.id} 发送失败：{e!r}')
+        return SendResult(Outcome.permanent, repr(e)[:2000], 'config_error', None, _ms(started))
     except Exception as e:
-        # 业务模板没注册 / 参数对不上：使用方的 bug，再试也一样
+        # 其余是 Redis / 数据库的瞬时异常（频率防护的 eval、落日志）：重试，同 send_email（#498）。
+        # 模板没注册 / 参数对不上现在都是 SmsSendError(bad_params)，走不到这里
         log.error(f'通知短信 {row.id} 发送时出现意外异常：{e!r}')
-        return SendResult(Outcome.permanent, repr(e)[:2000], 'unexpected', None, _ms(started))
+        return SendResult(Outcome.retryable, repr(e)[:2000], 'unexpected', None, _ms(started))
     return SendResult(Outcome.sent, None, None, result.log_id, _ms(started))
 
 

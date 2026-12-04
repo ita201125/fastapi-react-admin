@@ -147,11 +147,17 @@ def _normalize_plugin_status(configs: dict[str, dict[str, Any]]) -> None:
                 changed = True
 
 
-def parse_plugin_config() -> tuple[list[PluginEntry], list[PluginEntry]]:
-    """解析插件配置"""
+def parse_plugin_config() -> tuple[list[PluginEntry], list[PluginEntry], list[PluginEntry]]:
+    """解析插件配置
+
+    :return: (扩展级, 应用级, 能力型)。🔴 能力型（没有 `[app]` / `[api]`）也要产出条目（路由字段为空）：
+        校验放行了它，原来这里却只收前两种 —— 别的插件 `depends_on` 它时启动抛「依赖的插件不存在」、
+        它自己的 `hooks.py` 也不注册（#498）。依赖解析和 hooks 用三者的全量，路由注入只看前两种
+    """
     plugins = get_plugins()
     extend_plugins: list[PluginEntry] = []
     app_plugins: list[PluginEntry] = []
+    capability_plugins: list[PluginEntry] = []
 
     # 使用独立连接
     current_redis_client = RedisCli()
@@ -197,6 +203,10 @@ def parse_plugin_config() -> tuple[list[PluginEntry], list[PluginEntry]]:
                         routers=plugin_config['app']['router'],
                     )
                 )
+            else:
+                capability_plugins.append(
+                    PluginEntry(name=plugin, depends_on=plugin_config['plugin'].get('depends_on'))
+                )
 
             # 缓存最新插件信息
             run_await(current_redis_client.set)(plugin_cache_key, json.dumps(plugin_config, ensure_ascii=False))
@@ -206,7 +216,7 @@ def parse_plugin_config() -> tuple[list[PluginEntry], list[PluginEntry]]:
     finally:
         run_await(current_redis_client.aclose)()
 
-    return extend_plugins, app_plugins
+    return extend_plugins, app_plugins, capability_plugins
 
 
 def resolve_plugin_order(plugins: list[PluginEntry]) -> list[PluginEntry]:
@@ -274,10 +284,11 @@ def drop_disabled_dependents(plugins: list[PluginEntry], installed: set[str]) ->
 def get_ordered_enabled_plugins() -> list[PluginEntry]:
     """获取按依赖排序后的已启用插件"""
     # 先 parse：它把校正过的启停状态写回 Redis（`_normalize_plugin_status`），之后再读状态
-    extend_plugins, app_plugins = parse_plugin_config()
+    extend_plugins, app_plugins, capability_plugins = parse_plugin_config()
+    installed = extend_plugins + app_plugins + capability_plugins
     enabled_plugins = get_enabled_plugins()
-    plugins: list[PluginEntry] = [plugin for plugin in extend_plugins + app_plugins if plugin.name in enabled_plugins]
-    plugins = drop_disabled_dependents(plugins, {plugin.name for plugin in extend_plugins + app_plugins})
+    plugins: list[PluginEntry] = [plugin for plugin in installed if plugin.name in enabled_plugins]
+    plugins = drop_disabled_dependents(plugins, {plugin.name for plugin in installed})
 
     try:
         return resolve_plugin_order(plugins)

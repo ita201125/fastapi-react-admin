@@ -369,6 +369,30 @@ class TestWorker:
         (row,) = _call(client, _deliveries)
         assert (row.status, row.address, calls) == ('sent', 'test@example.com', [pk])
 
+    def test_one_row_raising_does_not_stop_the_rest_of_the_batch(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#498：一行抛异常原来冲出 `deliver_pending`，同批排在后面的这一轮都不发（Webhook 那边 #396 补过）"""
+        calls: list[int] = []
+        _fake_email(monkeypatch, senders.Outcome.sent, calls)
+        first = _enqueue_one(client)
+        uid = _call(client, _user_id, 'test')
+        _call(client, _notify, [uid])  # 第二行：同一个人、同一类，再来一条
+        rows = _call(client, _deliveries)
+        assert len(rows) == 2, '前提：同一批里有两行'
+        second = next(r.id for r in rows if r.id != first)
+        real = delivery_service._deliver_one
+
+        async def _first_blows_up(pk: int) -> str | None:
+            if pk == min(first, second):
+                raise RuntimeError('pytest: 抢占时库抖了一下')
+            return await real(pk)
+
+        monkeypatch.setattr(delivery_service, '_deliver_one', _first_blows_up)
+        stats = _call(client, delivery_service.deliver_pending)
+        assert calls == [max(first, second)], '排在后面的那一行照样发了'
+        assert stats.get('error') == 1, stats
+
     def test_resend_goes_to_the_current_address_not_the_snapshot(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -477,6 +501,25 @@ class TestSenderClassification:
         )
         assert senders.classify_smtp_error(aiosmtplib.SMTPConnectError('refused'))[0] is senders.Outcome.retryable
 
+    @pytest.mark.parametrize(
+        ('codes', 'expected'),
+        [
+            ([450], (senders.Outcome.retryable, 'smtp_busy')),  # 灰名单
+            ([452], (senders.Outcome.retryable, 'smtp_busy')),  # 邮箱临时满
+            ([550, 451], (senders.Outcome.retryable, 'smtp_busy')),  # 有一个是临时的就再试
+            ([550], (senders.Outcome.permanent, 'recipient_refused')),
+            ([550, 553], (senders.Outcome.permanent, 'recipient_refused')),
+        ],
+    )
+    def test_rcpt_stage_4xx_is_retryable(self, codes: list[int], expected: tuple[senders.Outcome, str]) -> None:
+        """#498：RCPT 阶段的 4xx 原来不看码就判永久，第一次就 exhausted"""
+        import aiosmtplib
+
+        exc = aiosmtplib.SMTPRecipientsRefused([
+            aiosmtplib.SMTPRecipientRefused(code, 'x', f'u{i}@example.com') for i, code in enumerate(codes)
+        ])
+        assert senders.classify_smtp_error(exc) == expected
+
     def test_email_sender_reads_the_cause_of_gateway_error(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -524,6 +567,73 @@ class TestSenderClassification:
         )
         result = _call(client, senders.send_sms, row, spec)
         assert result.outcome.value == expected
+
+    @pytest.mark.parametrize(
+        ('exc', 'expected'),
+        [
+            # Redis 抖动（频率防护 / 配置预占的 eval）、落日志时 DB 出错：瞬时的，再试（#498）
+            (ConnectionError('redis down'), ('retryable', 'unexpected')),
+            (TimeoutError(), ('retryable', 'unexpected')),
+            # 厂商不存在 / 密钥未配：配置错了，再试也一样
+            (errors.RequestError(msg='provider unknown'), ('permanent', 'config_error')),
+        ],
+    )
+    def test_sms_unexpected_errors(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, exc: Exception, expected: tuple[str, str]
+    ) -> None:
+        from backend.plugin.sms.service.sms_service import sms_service
+
+        async def _boom(**kwargs: object) -> None:  # ruff: ignore[unused-async]
+            raise exc
+
+        monkeypatch.setattr(sms_service, 'send', _boom)
+        spec = get_notification_kind('pytest.channel')
+        row = NotificationDelivery(
+            notification_id=None,
+            user_id=1,
+            kind='pytest.channel',
+            channel='sms',
+            address='13800000000',
+            title='t',
+            content='c',
+            link=None,
+            status='sending',
+        )
+        result = _call(client, senders.send_sms, row, spec)
+        assert (result.outcome.value, result.reason) == expected
+
+    def test_sms_params_callback_bug_is_permanent_not_retried(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#498 评审：通知类型自己的 `sms_params` 回调抛 KeyError 是使用方的 bug，再试也一样 ——
+        放在发送的 try 里就被当成瞬时异常重试 4 次（约 2.5 小时）。不该调到发送"""
+        from types import SimpleNamespace
+
+        from backend.plugin.sms.service.sms_service import sms_service
+
+        sent: list[object] = []
+
+        async def _send(**kwargs: object) -> None:  # ruff: ignore[unused-async]
+            sent.append(kwargs)
+
+        def _broken(title: str, content: str) -> dict[str, str]:
+            return {'x': {}['missing']}
+
+        monkeypatch.setattr(sms_service, 'send', _send)
+        kind = SimpleNamespace(code='pytest.broken', sms_template='captcha', sms_params=_broken)
+        row = NotificationDelivery(
+            notification_id=None,
+            user_id=1,
+            kind='pytest.broken',
+            channel='sms',
+            address='13800000000',
+            title='t',
+            content='c',
+            link=None,
+            status='sending',
+        )
+        result = _call(client, senders.send_sms, row, kind)
+        assert (result.outcome, result.reason, sent) == (senders.Outcome.permanent, 'bad_params', [])
 
 
 # ── 接口 ─────────────────────────────────────────────────────────────────────
