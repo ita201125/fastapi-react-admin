@@ -9,7 +9,6 @@ ctx-check.mjs        `pnpm ctx:check` —— 核对工程文档里的断言还�
 arch-check.mjs       `pnpm arch:check` —— 依赖箭头 / 多页签纪律 / 组件孤儿 / registry
 gen-ui-registry.mjs  `pnpm ui:registry` —— 从源码 import 生成 packages/ui/registry.json
 gen-brand-icons.mjs  `pnpm brand:icons` —— 从一份图形生成 favicon / 桌面 / 移动端图标
-deploy-prod.mjs      `pnpm deploy:prod:*` —— 生产部署编排
 check-main-head.mjs  发布前查询远端 main，阻止旧提交覆盖 latest / Pages
 release-gate.mjs     release.yml 的闸门：tag 的提交在 main 上且 CI 绿（预发布也一样），输出 prerelease
 latest-release-tag.mjs  ci.yml 迁移链守卫取基线：远端最高正式版 tag；读失败就红，不冒充「没有 tag」
@@ -483,6 +482,9 @@ pnpm ctx:check          # 死引用 / 死链接 / 死脚本 / 死 testid / 行�
 实测（2026-10-31，#193）：#196 新加的 packages/api/src/login.ts 当时只存在于子代理 worktree 里，
 往本分册临时写一句引用它 —— 旧脚本只报那 11 条序言错，**这条死路径一声不吭地过了**；
 跳过 `.claude/worktrees` 之后报 `dead-path`，序言错归零（扫描份数 118 → 59）。
+
+🔴 **`dead-path` 原来不认 `.sh` / `.conf` / `.mdx` / `.html` / `Dockerfile*` / 点开头的路径（#492）**，部署分册最常引用的正是这几类。扩了 `PATHISH`：往部署分册里写 5 个不存在的这类路径，旧正则 0 报、新正则 5 报，真路径照过。
+存量首跑 11 条：`.schemas/…` 是真文件（扫描器跳过点目录、相对路径对不上）→ 改成全路径；其余 9 条是 `.git/hooks/`、`.expo/`、方法名 `print.html`、服务器上的 `docs.conf`、没进仓库的设计稿这类，登记进 `ALLOW`。
 
 ### 这套文档怎么自己长大
 

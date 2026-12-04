@@ -236,8 +236,175 @@ class ProdShTest(unittest.TestCase):
         self.assertIn('fetch_status_body "$base"', probe)
         self.assertIn('verify_deployed_commit "$base" "$status_body"', probe)
         src = PROD_SH.read_text(encoding='utf-8')
-        self.assertRegex(src, r'(?s)\n  up\)\n.*?probe_after_up\n.*?;;')
+        self.assertRegex(src, r'(?s)\n  up\)\n[^;]*cmd_up\n')
+        self.assertRegex(src, r'(?s)\ncmd_up\(\) \{\n.*?\n  probe_after_up\n\}\n')
         self.assertRegex(src, r'(?s)\n  build\)\n\s+GIT_SHA=\$\(build_commit\)\n\s+export GIT_SHA\n')
+
+
+# 端口 / 绑定地址（#492）：`setting` 按 T_<名字> 取值，没设就用默认值
+WEB_HARNESS = r"""
+set -euo pipefail
+fail() { printf 'FAIL: %s\n' "$1"; exit 1; }
+warn() { printf 'WARN: %s\n' "$1"; }
+info() { :; }
+ok() { :; }
+sleep() { :; }
+setting() { local v="T_$1"; if [ -n "${!v-}" ]; then printf '%s\n' "${!v}"; else printf '%s\n' "$2"; fi; }
+curl() { printf '%s\n' "${!#}" >>"$T_URLS"; printf 200; }
+fetch_status_body() { :; }
+verify_deployed_commit() { :; }
+"""
+
+
+@unittest.skipUnless(BASH, '没有 bash')
+class WebPortTest(unittest.TestCase):
+    setUp = ProdShTest.setUp
+    bash = ProdShTest.bash
+
+    def run_web(self, call: str, **env: str) -> subprocess.CompletedProcess[str]:
+        urls = Path(self.tmp.name) / 'urls'
+        urls.unlink(missing_ok=True)
+        script = WEB_HARNESS + functions('check_web_port', 'web_probe_base', 'probe_after_up') + f'\n{call}\n'
+        r = self.bash(script, {'T_URLS': urls.as_posix(), **{f'T_{k}': v for k, v in env.items()}})
+        r.urls = urls.read_text(encoding='utf-8').split() if urls.exists() else []  # type: ignore[attr-defined]
+        return r
+
+    def test_probe_uses_only_the_port_and_the_bind_address(self) -> None:
+        """🔴 原来拼成 `http://127.0.0.1:${FBA_WEB_PORT}`，带了地址前缀就是 `127.0.0.1:127.0.0.1:8080`，等满 60 秒判失败"""
+        cases = {
+            '默认': ({}, 'http://127.0.0.1:80/api/health/ready'),
+            '只改端口': ({'FBA_WEB_PORT': '8080'}, 'http://127.0.0.1:8080/api/health/ready'),
+            '绑回环': ({'FBA_WEB_BIND': '127.0.0.1', 'FBA_WEB_PORT': '8080'}, 'http://127.0.0.1:8080/api/health/ready'),
+            '显式全部地址': ({'FBA_WEB_BIND': '0.0.0.0', 'FBA_WEB_PORT': '8080'}, 'http://127.0.0.1:8080/api/health/ready'),
+            '绑某个内网地址': ({'FBA_WEB_BIND': '10.0.0.5', 'FBA_WEB_PORT': '8080'}, 'http://10.0.0.5:8080/api/health/ready'),
+            'IPv6 回环': ({'FBA_WEB_BIND': '::1', 'FBA_WEB_PORT': '8080'}, 'http://[::1]:8080/api/health/ready'),
+            # 旧写法（地址写进端口）还要能用一个 minor：探活自己拆
+            '旧写法 回环': ({'FBA_WEB_PORT': '127.0.0.1:8080'}, 'http://127.0.0.1:8080/api/health/ready'),
+            '旧写法 全部地址': ({'FBA_WEB_PORT': '0.0.0.0:8080'}, 'http://127.0.0.1:8080/api/health/ready'),
+            '旧写法 IPv6': ({'FBA_WEB_PORT': '[::1]:8080'}, 'http://[::1]:8080/api/health/ready'),
+        }
+        for name, (env, url) in cases.items():
+            with self.subTest(name):
+                r = self.run_web('probe_after_up', **env)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(r.urls[:1], [url])  # type: ignore[attr-defined]
+
+    def test_port_value_checks(self) -> None:
+        """纯端口放行；旧写法（地址:端口）只警告不拒绝（配置键新旧并存一个 minor）；两个一起写、或不是端口的拦下"""
+        for good in ('80', '8080'):
+            with self.subTest(good=good):
+                r = self.run_web('check_web_port', FBA_WEB_PORT=good)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertNotIn('WARN', r.stdout)
+        for old in ('127.0.0.1:8080', '0.0.0.0:80', '[::1]:8080'):
+            with self.subTest(old=old):
+                r = self.run_web('check_web_port', FBA_WEB_PORT=old)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertIn('WARN: FBA_WEB_PORT=', r.stdout)
+        r = self.run_web('check_web_port', FBA_WEB_PORT='127.0.0.1:8080', FBA_WEB_BIND='127.0.0.1')
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('两个只能用一个', r.stdout)
+        for bad in ('8080/tcp', ' ', '127.0.0.1:', 'abc'):
+            with self.subTest(bad=bad):
+                r = self.run_web('check_web_port', FBA_WEB_PORT=bad)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn('不是一个端口号', r.stdout)
+
+    def test_compose_port_line_keeps_the_old_rendering(self) -> None:
+        """默认不带地址（和原来的 "80:80" 一样 IPv4 + IPv6 都听）；旧写法渲染不变（#502 评审，docker compose config 实测）"""
+        compose = (REPO / 'docker-compose.prod.yml').read_text(encoding='utf-8')
+        self.assertIn('"${FBA_WEB_BIND:+${FBA_WEB_BIND}:}${FBA_WEB_PORT:-80}:80"', compose)
+
+    def run_up(self, migrate_exit: str) -> subprocess.CompletedProcess[str]:
+        """`dc up -d` 失败；`dc ps -a --format … migrate` 回 T_MIG（空 = 没有这个容器）"""
+        script = (
+            WEB_HARNESS
+            + 'check_web_port() { :; }\ncheck_image_names() { :; }\nprobe_after_up() { echo PROBED; }\n'
+            + 'dc() { case "$1 $2" in "up -d") echo "compose: up failed" >&2; return 1 ;;'
+            + ' "logs --no-log-prefix") echo "MIGRATE-LOG: $*" ;;'
+            + ' "ps -a") if [ "${3-}" = --format ]; then [ -z "$T_MIG" ] || echo "$T_MIG"; else echo "PS-TABLE"; fi ;; esac; }\n'
+            + functions('cmd_up')
+            + '\ncmd_up\n'
+        )
+        return self.bash(script, {'T_URLS': '/dev/null', 'T_MIG': migrate_exit})
+
+    def test_a_failed_migrate_shows_why_it_stopped(self) -> None:
+        """🔴 compose 只说 migrate exit 2，看不到「先跑 init」；migrate 没过时要把它的最后输出带出来"""
+        r = self.run_up('2')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('MIGRATE-LOG: logs --no-log-prefix --tail 30 migrate', r.stderr)
+        self.assertIn('FAIL: 迁移没过（migrate 退出码 2）', r.stdout)
+        self.assertNotIn('PROBED', r.stdout)
+
+    def test_other_failures_do_not_blame_migrate(self) -> None:
+        """migrate 成功了、别的服务没起来（或者 migrate 根本没起来）：不贴它的日志、不提 init，列出各容器状态（复审）"""
+        for code in ('0', ''):
+            with self.subTest(migrate_exit=code or '没有容器'):
+                r = self.run_up(code)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn('PS-TABLE', r.stderr)
+                self.assertNotIn('MIGRATE-LOG', r.stdout + r.stderr)
+                self.assertNotIn('init', r.stdout)
+                self.assertIn('不是迁移的问题', r.stdout)
+
+    def test_dotenv_values_are_trimmed_like_compose_does(self) -> None:
+        """`FBA_WEB_PORT= 8080` / `8080 ` compose 照收；这里不去空白的话 check_web_port 把它当成「不是端口」（复审）"""
+        project = Path(self.tmp.name)
+        cases = {
+            'FBA_WEB_PORT= 8080': '[8080]',
+            'FBA_WEB_PORT=8080 ': '[8080]',
+            'FBA_WEB_PORT=\t8080\t': '[8080]',
+            'FBA_WEB_PORT = "8080" ': '[8080]',
+            "FBA_WEB_PORT=' 8080'": '[ 8080]',  # 引号里的空白是值的一部分，不动
+            'FBA_WEB_PORT=8080 # 宝塔占了 80': '[8080]',
+        }
+        for line, want in cases.items():
+            with self.subTest(line=line):
+                (project / '.env').write_text(line + '\n', encoding='utf-8')
+                script = f'set -euo pipefail\nproject_dir={project.as_posix()}\n' + functions('dotenv_get')
+                script += '\nprintf "[%s]\\n" "$(dotenv_get FBA_WEB_PORT)"\n'
+                self.assertEqual(self.bash(script, {}).stdout.strip(), want)
+        # 接到 check_web_port 上：带空白的纯端口不再被拒
+        (project / '.env').write_text('FBA_WEB_PORT= 8080 \n', encoding='utf-8')
+        script = (
+            'set -euo pipefail\n'
+            f'project_dir={project.as_posix()}\n'
+            "fail() { printf 'FAIL: %s\\n' \"$1\"; exit 1; }\nwarn() { :; }\n"
+            + functions('dotenv_get', 'setting', 'check_web_port')
+            + '\ncheck_web_port && echo accepted\n'
+        )
+        self.assertIn('accepted', self.bash(script, {}).stdout)
+
+    def test_stale_image_name_on_latest_is_refused_but_rollback_tags_pass(self) -> None:
+        """🔴 `fba-*` 从 1.2.x 起不再推：照旧名字拉 latest 永远停在旧版本，不报错（#492）"""
+        script = (
+            'set -euo pipefail\n'
+            "fail() { printf 'FAIL: %s\\n' \"$1\"; exit 1; }\n"
+            'dc() { printf "%s\\n" $T_IMAGES; }\n' + functions('check_image_names') + '\ncheck_image_names\necho passed\n'
+        )
+        cases = {
+            'ghcr.io/o/fra-api:latest ghcr.io/o/fra-web:latest': 0,
+            'ghcr.io/o/fba-api:sha-abc1234 ghcr.io/o/fba-web:sha-abc1234': 0,
+            'ghcr.io/o/fba-api:latest ghcr.io/o/fba-web:latest': 1,
+            'ghcr.io/o/fra-api:latest ghcr.io/o/fba-web:latest': 1,
+        }
+        for images, code in cases.items():
+            with self.subTest(images=images):
+                r = self.bash(script, {'T_IMAGES': images})
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                if code:
+                    self.assertIn('FAIL: compose 里的镜像还是旧名字', r.stdout)
+        src = PROD_SH.read_text(encoding='utf-8')
+        self.assertRegex(src, r'(?s)\ncmd_pull\(\) \{\n  check_image_names\n')
+        self.assertRegex(src, r'(?s)\ncmd_up\(\) \{\n[^}]*check_image_names\n[^}]*dc up -d')
+
+    def test_port_check_is_wired_into_up_and_config_and_init_exists(self) -> None:
+        src = PROD_SH.read_text(encoding='utf-8')
+        self.assertRegex(src, r'(?s)\n  up\)\n[^;]*cmd_up\n')
+        self.assertRegex(src, r'(?s)\ncmd_up\(\) \{\n[^}]*check_web_port\n[^}]*dc up -d')
+        self.assertRegex(src, r'(?s)\n  config\)\n[^;]*check_web_port\n')
+        self.assertRegex(src, r'(?s)\n  init\)\n[^;]*deploy_migrate --init')
+        self.assertIn('base=$(web_probe_base)', functions('probe_after_up'))
 
 
 if __name__ == '__main__':

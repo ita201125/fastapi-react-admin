@@ -434,42 +434,53 @@ async def init(db: AsyncSession, redis: RedisCli) -> bool:
     )
 
     if ok.lower() == 'y':
-        try:
-            console.note('清理 Redis 缓存')
-            for prefix in [
-                settings.JWT_USER_REDIS_PREFIX,
-                # 会话（#138）：前缀各不相同，按前缀删要一个个列出来
-                settings.SESSION_REDIS_PREFIX,
-                settings.SESSION_USER_INDEX_PREFIX,
-                settings.SESSION_ALL_INDEX_KEY,
-                settings.SESSION_END_REDIS_PREFIX,
-            ]:
-                await redis.delete_by_prefix(prefix)
+        await initialize_database(db, redis, drop_existing=True)
+        console.print('\n快试试 [bold cyan]fba run[/bold cyan] 启动服务吧~')
+        return True
+    console.warning('已取消初始化操作')
+    return False
 
+
+async def initialize_database(db: AsyncSession, redis: RedisCli, *, drop_existing: bool) -> None:
+    """建表 + 灌种子 + 改掉种子里的管理员密码 —— `fba init` 确认之后做的事，不问任何问题
+
+    生产首次安装（`backend/scripts/deploy_migrate.py --init`，#492）也走这里，传 `drop_existing=False`：
+    那条路只允许在空库上跑，调用方先查过一张业务表都没有，这里就不该再有 `drop_all`。
+    调用方负责事务（`session.begin()`）、雪花节点（`snowflake_node`）和事务提交之后的 stamp。
+    """
+    try:
+        console.note('清理 Redis 缓存')
+        for prefix in [
+            settings.JWT_USER_REDIS_PREFIX,
+            # 会话（#138）：前缀各不相同，按前缀删要一个个列出来
+            settings.SESSION_REDIS_PREFIX,
+            settings.SESSION_USER_INDEX_PREFIX,
+            settings.SESSION_ALL_INDEX_KEY,
+            settings.SESSION_END_REDIS_PREFIX,
+        ]:
+            await redis.delete_by_prefix(prefix)
+
+        conn = await db.connection()
+        if drop_existing:
             console.note('重建数据库表')
-            conn = await db.connection()
             await conn.run_sync(MappedBase.metadata.drop_all)
-            await conn.run_sync(MappedBase.metadata.create_all)
-
-            console.note('执行 SQL 脚本')
-            sql_scripts = await get_sql_scripts()
-            for sql_script in sql_scripts:
-                console.note(f'正在执行：{sql_script}')
-                await execute_sql_scripts(db, sql_script, is_init=True)
-
-            await _set_admin_password(db)
-
-            console.tip('初始化成功')
-            console.print('\n快试试 [bold cyan]fba run[/bold cyan] 启动服务吧~')
-        except cappa.Exit:
-            raise
-        except Exception as e:
-            raise cappa.Exit(f'初始化失败：{e}', code=1)
         else:
-            return True
-    else:
-        console.warning('已取消初始化操作')
-        return False
+            console.note('建表')
+        await conn.run_sync(MappedBase.metadata.create_all)
+
+        console.note('执行 SQL 脚本')
+        sql_scripts = await get_sql_scripts()
+        for sql_script in sql_scripts:
+            console.note(f'正在执行：{sql_script}')
+            await execute_sql_scripts(db, sql_script, is_init=True)
+
+        await _set_admin_password(db)
+
+        console.tip('初始化成功')
+    except cappa.Exit:
+        raise
+    except Exception as e:
+        raise cappa.Exit(f'初始化失败：{e}', code=1)
 
 
 def run(host: str, port: int, reload: bool, workers: int) -> None:  # ruff:ignore[boolean-type-hint-positional-argument]

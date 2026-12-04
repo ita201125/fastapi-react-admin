@@ -5,6 +5,7 @@ import time
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Literal
 
 import socketio
 
@@ -13,6 +14,7 @@ from fastapi import Depends, FastAPI
 from fastapi_pagination import add_pagination
 from prometheus_client import make_asgi_app
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
@@ -25,13 +27,13 @@ from backend.common.build_info import build_info
 from backend.common.cache.pubsub import cache_pubsub_manager
 from backend.common.exception.exception_handler import register_exception
 from backend.common.lifespan import lifespan_manager
-from backend.common.log import set_custom_logfile, setup_logging
+from backend.common.log import log, set_custom_logfile, setup_logging
 from backend.common.observability.otel import init_otel
 from backend.common.response.response_code import StandardResponseCode
 from backend.common.socketio.server import presence_heartbeat, sweep_presence_keys
 from backend.core.conf import settings
 from backend.core.path_conf import PUBLIC_UPLOAD_DIR, STATIC_DIR, UPLOAD_DIR
-from backend.database.db import async_db_session, create_tables, dispose_database
+from backend.database.db import async_db_session, async_engine, create_tables, dispose_database
 from backend.database.redis import redis_client
 from backend.middleware.access_middleware import AccessMiddleware
 from backend.middleware.i18n_middleware import I18nMiddleware
@@ -117,6 +119,53 @@ async def _verify_production_database() -> None:
         raise RuntimeError(f'\n\n🔴 ENVIRONMENT=prod，数据库检查未通过，拒绝启动：\n{lines}\n')
 
 
+async def dev_schema_action(conn: AsyncConnection) -> Literal['create_all', 'up_to_date', 'behind', 'unknown']:
+    """开发环境启动时该不该 `create_all`（#492）
+
+    🔴 **库里已经有 `alembic_version` 就不再 `create_all`。** `git pull` 之后只要 `pnpm dev` 先起来，
+    `create_all` 就把新迁移要建的表抢先建好了；接着 `pnpm db:upgrade` 在那条迁移的 `create_table` 上
+    `DuplicateTable`，库永远卡在旧版本，同一条链上后面的加列迁移也跟着上不去 —— 表现是某些接口 500，
+    看不出和「先起了服务」有关。表从此只由迁移建；落后了就打一条醒目的日志，让人先 `pnpm db:upgrade`。
+
+    没有 `alembic_version` 的库（刚 `CREATE DATABASE` 的空库）照旧 `create_all`，保留「起来就有表」的便利。
+
+    `unknown`：库里记的版本本地迁移脚本里没有 —— 别的分支把它升过去了，库比代码**新**。这时说「落后、先升级」
+    方向是反的（升级会报找不到 revision），要切回那个分支，或用新代码 downgrade（#502 评审）。
+    """
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import inspect
+
+    from backend.core.path_conf import BASE_PATH
+
+    if not await conn.run_sync(lambda c: inspect(c).has_table('alembic_version')):
+        return 'create_all'
+    stamped = {row[0] for row in await conn.execute(text('SELECT version_num FROM alembic_version'))}
+    config = AlembicConfig(str(BASE_PATH / 'alembic.ini'))
+    config.set_main_option('script_location', str(BASE_PATH / 'alembic'))
+    script = ScriptDirectory.from_config(config)
+    known = {rev.revision for rev in script.walk_revisions()}
+    if stamped - known:
+        return 'unknown'
+    return 'up_to_date' if stamped == set(script.get_heads()) else 'behind'
+
+
+async def _prepare_dev_database() -> None:
+    async with async_engine.connect() as conn:
+        action = await dev_schema_action(conn)
+    if action == 'create_all':
+        await create_tables()
+    elif action == 'behind':
+        log.error(
+            '🔴 数据库迁移落后于代码 —— 先跑 `pnpm db:upgrade`。'
+            '开发环境在已有 alembic_version 的库上不再自动建表（会让迁移撞「表已存在」，#492）'
+        )
+    elif action == 'unknown':
+        log.error(
+            '🔴 数据库的迁移版本比代码新（本地迁移脚本里找不到库里记的那个版本，像是另一个分支升过）—— '
+            '切回升级它的那个分支，或在那个分支上 `alembic downgrade` 到这里有的版本'
+        )
+
+
 @lifespan_manager.register
 @asynccontextmanager
 async def register_init(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -126,12 +175,12 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None, None]:
     :param app: FastAPI 应用实例
     :return:
     """
-    # 🔴 prod **不建表**。开发环境保留 create_all 的便利（改个模型重启就有表），
-    # 生产环境唯一合法的建表途径是 alembic —— 见 _verify_production_database 的说明
+    # 🔴 prod **不建表**，生产环境唯一合法的建表途径是 alembic —— 见 _verify_production_database 的说明。
+    # 开发环境只在库里还没有 alembic_version 时 create_all（见 dev_schema_action）
     if settings.ENVIRONMENT == 'prod':
         await _verify_production_database()
     else:
-        await create_tables()
+        await _prepare_dev_database()
 
     # 初始化 redis
     await redis_client.init()

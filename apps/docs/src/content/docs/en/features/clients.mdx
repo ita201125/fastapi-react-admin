@@ -107,7 +107,7 @@ Not supported yet: downloading and installing from inside the app, and over-the-
 ## Mobile limitations
 
 - Verified by hand on Android only (sign-in → permission gating → paging → detail → delete confirmation → toast). Newer screens, such as SMS sign-in and notice attachments, have so far passed only `tsc`, ESLint and the bundle build. **iOS has never been run.**
-- There are no automated mobile tests. The CI gate is `pnpm build`, which includes `expo export --platform android` and catches bundle-time failures only.
+- Mobile has one automated smoke test: when the app or a package it depends on changes, CI drives sign-in → user list paging → detail → delete confirmation with Maestro on an Android emulator (`mobile-e2e.yml`). The other screens rely on `pnpm build`, which includes `expo export --platform android` and catches bundle-time failures only.
 - No real-time updates (no socket.io; screens refresh on open and pull-to-refresh). System push, QR scanning and silent printing are out of scope.
 - Android only. iOS can't be distributed outside the App Store without a developer account, so there is no iOS build and the app doesn't check for updates there.
 - No release tag with an APK has been cut yet: the release pipeline is in place, but the signing certificate has to be added to the repository secrets first (see the previous section).
