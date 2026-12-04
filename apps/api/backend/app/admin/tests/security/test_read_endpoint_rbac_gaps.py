@@ -98,3 +98,23 @@ def test_user_roles_endpoint_only_reads_your_own_without_a_user_code(
 
     # 超管读别人的照常 200
     assert client.get(f'/sys/users/{me}/roles', headers=token_headers).status_code == 200
+
+
+def test_data_rule_metadata_endpoints_require_the_list_code(client: TestClient, token_headers: dict[str, str]) -> None:
+    """数据规则元数据接口补权限校验（#492）：可选模型 / 模型列 / 模板变量三条原来只要登录
+
+    STAFF 没有 `data:rule:list`，全部 403；超管（对照组）照常 200 且有内容 —— 拒的是权限，不是把接口打坏了。
+    """
+    paths = [
+        '/sys/data-rules/models',
+        '/sys/data-rules/models/Dept/columns',
+        '/sys/data-rules/value-template-variables',
+    ]
+    staff = _login(client, 'test')
+    for path in paths:
+        resp = client.get(path, headers=staff)
+        assert resp.status_code == 403, f'{path} 应该 403（STAFF 没有 data:rule:list），实际是 {resp.status_code}'
+    for path in paths:
+        resp = client.get(path, headers=token_headers)
+        assert resp.status_code == 200, f'超管读 {path} 应该 200，实际是 {resp.status_code}: {resp.text}'
+        assert resp.json()['data'], f'超管读 {path} 应该有内容'

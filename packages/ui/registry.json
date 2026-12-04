@@ -292,6 +292,10 @@
           "type": "registry:ui"
         },
         {
+          "path": "src/components/data-grid/focus.ts",
+          "type": "registry:ui"
+        },
+        {
           "path": "src/components/data-grid/index.tsx",
           "type": "registry:ui"
         },
@@ -544,6 +548,10 @@
       ],
       "files": [
         {
+          "path": "src/components/multi-select-state.ts",
+          "type": "registry:ui"
+        },
+        {
           "path": "src/components/multi-select.tsx",
           "type": "registry:ui"
         }
@@ -581,6 +589,10 @@
         "utils"
       ],
       "files": [
+        {
+          "path": "src/components/picker-field-state.ts",
+          "type": "registry:ui"
+        },
         {
           "path": "src/components/picker-field.tsx",
           "type": "registry:ui"

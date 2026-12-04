@@ -442,3 +442,21 @@ platform `shell/desktop-update.test.ts` 4 条；变异 —— 去掉挂上时补
 认不出的删掉退回默认值并打 warn）。读和写都经过它，用的地方不用再各自小心。
 **实测证据**（2026-12-01）：`tests/flags.test.ts` 3 条 + `server-url.test.ts` 新增「字符串开关读出来是真布尔」1 条；把归一那段循环去掉，后者红。桌面端 36 条全绿。没在真 Electron 里起过。
 
+
+## 🔴 主进程读响应体不能直接 `res.json()`；正式包不读开发服务器地址（#496）
+
+**症状**：网关回 502 的 HTML、或服务器地址填成了别的站时，登录 / 二次验证页显示
+`Unexpected token '<', "<html>…" is not valid JSON`，而不是「请求失败（HTTP 502）」—— 和 #392 同款的误导性报错，看着像客户端坏了。
+
+**根因**：`auth.ts` 的 `postFirstStep` / `mfaVerify` / `mfaEnroll` 和刷新用的 `unwrap` 都是 `await res.json()`，
+解析失败直接抛 `SyntaxError`，走不到 `checked()` 里按 HTTP 状态报错的那一支（刷新分支 401 / 403 那段早就有 `.catch(() => null)`）。
+
+**修法**：统一走 `readJson(res)`：解析不了当空信封，交给 `checked()` / `unwrap()` 报「请求失败（HTTP n）」；是 JSON 的照旧透出服务端原话。
+主进程里再加读响应体的地方照这个写。
+
+顺带：`window.ts` 的 `DEV_SERVER_URL` 只在未打包时读 `DESKTOP_DEV_SERVER_URL`（`app.isPackaged ? undefined : …`），
+正式包只加载打进去的前端（`app://local`）。
+
+**实测证据**（2026-12-03）：`tests/auth.test.ts` 6 条（跑真 `auth.ts`，electron / fs / fetch 是桩）：login · loginByPhone · mfaVerify · mfaEnroll 收到 HTML 502
+报「请求失败（HTTP 502）」、refresh 返回非终止失败带同一句、JSON 错误信封照旧透出原话；把 `auth.ts` 换回 origin/main 跑，前 5 条红。
+`tests/window.test.ts` 新增 1 条（打包时忽略环境变量、加载 `app://local/`），换回旧 `window.ts` 红。**没实测**：真 Electron / 打包产物。

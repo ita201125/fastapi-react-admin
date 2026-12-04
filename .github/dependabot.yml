@@ -1,9 +1,12 @@
 # Actions 全部钉在 commit SHA 上（#232），由 Dependabot 提升级 PR —— 钉了 SHA 又没人升级，
-# 等于把安全修复也一起钉死了。只管 github-actions：npm / uv 的依赖有锁文件和各自的升级节奏，不在这里一起开。
+# 等于把安全修复也一起钉死了。基础镜像同理（Dockerfile 里钉了 digest，#66），见下面 docker 那一段。
+# npm / uv 的依赖有锁文件和各自的升级节奏，不在这里一起开。
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # 🔴 `directory: /` 只扫 .github/workflows，**不扫 composite action**（#492）：
+    # .github/actions/e2e-backend/action.yml 里的 setup-uv 停在旧版，workflows 里早升了 —— 同一个 action 两个版本，没人提醒
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: monthly
     # 🔴 只把 minor / patch 打成一包；大版本各开一个 PR。
@@ -13,5 +16,16 @@ updates:
     # 要合进去才知道行不行，合完盯一眼 main 的那一轮。
     groups:
       actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # 基础镜像（node / nginx / uv-python）在 Dockerfile 里钉了 digest：钉住了又没人升级，底包的安全修复就一起钉死了。
+  # api 那份是 Dockerfile.prod（同目录的 Dockerfile 是上游的对照件，不拿它部署）
+  - package-ecosystem: docker
+    directories: ["/apps/web", "/apps/api"]
+    schedule:
+      interval: monthly
+    groups:
+      images:
         patterns: ["*"]
         update-types: [minor, patch]

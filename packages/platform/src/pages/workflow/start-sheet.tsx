@@ -151,7 +151,9 @@ function Filler({
     )
   })
   // AI 填了、还没核对的字段（#111 第 3 条）。🔴 跟着草稿存：只放在这里的话，关掉再打开值还在、标记没了
-  const [aiFilled, setAiFilled] = React.useState<string[]>(() => (initialAiFilled ?? []).filter((id) => initial && id in initial))
+  // 🔴 和表单初值同一个口径（`id in form`：在表单里、发起人能填、草稿里有）—— 只按 `id in initial` 的话，流程改版后
+  // 变成只读 / 删掉的字段上的标记画不出「没问题」，却一直拦着提交（#500 评审）
+  const [aiFilled, setAiFilled] = React.useState<string[]>(() => (initialAiFilled ?? []).filter((id) => id in form))
   const [selected, setSelected] = React.useState<Record<string, string[]>>({})
   const [errors, setErrors] = React.useState<Record<string, string>>({})
   const [urgent, setUrgent] = React.useState(false)

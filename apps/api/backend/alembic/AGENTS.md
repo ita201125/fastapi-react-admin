@@ -34,7 +34,8 @@ stamp 只是把这件事声明出来。
 > 下一条普通的 `add_column` 就会在部署时炸。
 >
 > ⚠️ prod 下应用**不再自己建表**：`core/registrar.py` 的 lifespan 改成校验
-> `alembic_version` 在不在 head，不在就拒绝启动。开发环境保留 `create_all` 的便利。
+> `alembic_version` 在不在 head，不在就拒绝启动。开发环境**只在库里还没有 `alembic_version` 时** `create_all`
+> （见文末「开发环境启动不再抢建迁移的表」）。
 
 ### 三条纪律
 
@@ -392,6 +393,8 @@ SAVEPOINT、其余走 suppress、离线 `--sql` 模式直接放行（那时 bind
   sys_notification`，而 `create_all` 已经建过了
 
 **新库的正路是 `fba init`（create_all + 种子 + stamp head），不是重放迁移。**
+生产上同一件事是 `bash prod.sh init`（`backend/scripts/deploy_migrate.py --init`，和 `fba init` 共用 `cli.initialize_database`，
+但只许在空库上跑、不 drop）；migrate 容器遇到空库会退出 2 并指向它，见 [`deploy` 分册](../../../../deploy/AGENTS.md)。
 迁移链只对「基线之后才出现的增量」负责。真正需要守的是「下一条迁移在三种方言上
 都能编译」，那条守卫已经有了（`test_migrations_compile_offline_for_every_supported_dialect`）。
 
@@ -406,3 +409,18 @@ SAVEPOINT、其余走 suppress、离线 `--sql` 模式直接放行（那时 bind
 `The object 'DF__ai_provid__use_p__…' is dependent on column 'use_proxy'`；跑过新迁移之后 default 是 `None`、再跑一次不报错、
 `drop_column` 成功。MySQL 8.4：default `'0'` → `None`，注释和非空都还在。PostgreSQL：`app/task/tests/test_migration_aiproxy_default.py`
 （事务里先加回 DEFAULT 再跑两遍，最后回滚）。
+
+## 🔴 开发环境启动不再抢建迁移的表（#492）
+
+**症状**：`git pull` 之后先起了 `pnpm dev`，再 `pnpm db:upgrade` 报 `DuplicateTable`，库永远卡在旧版本，同一条链上后面的加列迁移也上不去 ——
+页面表现是某些接口 500（实测本机开发库停在 `af000000noticereach`，`ag000000noticephase2` 撞 `relation "sys_notification_audience" already exists`）。
+**根因**：开发环境 lifespan 无条件 `create_all`，新迁移要建的表被它抢先建好；含 `op.create_table` 的迁移大多不判「表已存在」。
+**修法**：`core/registrar.py: dev_schema_action` —— 库里**没有** `alembic_version`（刚建的空库）才 `create_all`；有的话不建表，
+落后于 head 就打一条 ERROR「先跑 `pnpm db:upgrade`」，服务照常起。**约定**：开发时加了新表 / 新列，表只由迁移建 ——
+`pnpm db:revision` + `pnpm db:upgrade`，别指望重启服务把它建出来。迁移里的 `create_table` 因此不用再各自判存在（新库走 `fba init` + stamp，不重放）。
+**实测证据**（2026-12-03，PostgreSQL 私有库）：库降到 `af000000noticereach` 后 —— 照旧行为先 `create_tables()` 再 `alembic upgrade head`：`DuplicateTableError … sys_notification_audience`，版本不动；
+换新代码起 dev 服务（uvicorn，`/health/ready` 200）：日志里那条 ERROR、`sys_notification_audience` 不存在，随后 `upgrade head` 跑了 17 条、到 head。
+`backend/tests/test_schema_bootstrap.py`：测试库事务里改版本号 / 删版本表判三种状态（改完回滚），外加启动接线三条；把判定改成「总是 create_all」→ 2 条红。
+⚠️ 已经卡住的开发库（被抢建的表还在）不会自己好：确认那几张表是空的、`DROP` 掉，再 `pnpm db:upgrade`。
+⚠️ **库里记的版本本地脚本里没有**（另一个分支升过）时单独判成 `unknown`，日志说「库比代码新：切回那个分支，或在那边 `downgrade`」——
+第一版一律说「落后、先 `db:upgrade`」，方向是反的（#502 评审）。**实测证据**：测试库事务里把版本号改成不存在的值 → `unknown`；去掉这一支 → 那条测试红。

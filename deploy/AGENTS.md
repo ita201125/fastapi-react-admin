@@ -66,7 +66,8 @@ compose 同级的 `.env`：
 | 变量 | 干什么 |
 |---|---|
 | `FBA_ENV_FILE` | `.env.server` 的位置。服务器上是 `./.env.server`，不用再造仓库那套四层空目录 |
-| `FBA_WEB_PORT` | web 映射到宿主机的端口。80 被占就写 8080 |
+| `FBA_WEB_PORT` | web 映射到宿主机的端口。80 被占就写 8080。**只写端口号**（见下「端口和绑定地址分开写」） |
+| `FBA_WEB_BIND` | web 端口绑在宿主机哪个地址上；不设 = 全部地址（IPv4 + IPv6，和原来的 `"80:80"` 一样）。反代在本机时写 `127.0.0.1` |
 | `FBA_PULL_MIRROR` | GHCR 加速器域名，见下一节 |
 | `IMAGE_OWNER` / `TAG` | fork 出去部署 / 回滚时用 |
 
@@ -356,11 +357,13 @@ bash prod.sh pull && bash prod.sh up && bash prod.sh status
 
 反过来先 `sync` 再换脚本，中间那一次 `pull` 就是上面的「只换了 compose」。
 
-### 1.2.0 时
+### 1.2.x 起只推 `fra-*`（#492）
 
-- 删掉 `.github/workflows/ci.yml` 里两段 `fba-*` 的三行
-- 旧包删不删：删了，还在拉旧名字的人会**立刻报错**，比静默停在旧版本好；代价是改名之前的
-  `sha-*` 回滚标签一起没了。删之前先确认生产不会再回滚到改名之前
+- CI 不再推 `fba-*`。照旧名字拉 `latest` 的人从此**静默**停在最后一个旧版本，所以 `prod.sh` 的 `pull` / `up`
+  见到 compose 里是 `fba-*:latest` 就失败、让人先 `prod.sh sync`；`fba-*:sha-…` 放行（那是回滚到改名之前）。
+  实测：拿改名前那份 compose 跑 `check_image_names`，`TAG` 默认时退出 1、`TAG=sha-abc1234` 时放行（`test_prod_sh.py` 另有 4 种组合）
+- 旧包删不删：删了，还在拉旧名字的人会**立刻报错**；代价是改名之前的 `sha-*` 回滚标签一起没了。
+  删之前先确认生产不会再回滚到改名之前 —— **还没删**
 
 ## 🔴 GitHub 用户名改了（`yilecoding` → `yile2020`，2026-11-19）：只有一部分地址会跟着跳
 
@@ -460,3 +463,38 @@ nginx 的 `expires` 对 200 **和 302** 都生效，而且是**替换**上游的
 修前前两条红、第三条绿；修后 4 条（连同原有的转发协议那条）全过。这个文件本来就在 CI 的 `nginx forwarded protocol` job 里。
 ⚠️ **没验的**：真 S3 + 浏览器里等满 5 分钟看图还在不在；生产外面还套着一层宝塔 nginx，那一层要是也配了缓存规则会再改写一次 ——
 上线后在域名上 `curl -I https://<域名>/uploads/<某张私有 S3 图的 key>` 看 `Cache-Control` 是不是 `private, max-age=…`。
+
+## 🔴 照文档首次安装，空库上 migrate 必失败（#492）
+
+**症状**：新库 `prod.sh pull && up`，migrate 退出非零，整站不起。**根因**：migrate 只跑 `alembic upgrade head`，迁移链不能从 base 重放（[`alembic` 分册](../apps/api/backend/alembic/AGENTS.md)），文档又没有初始化那一步。
+**修法**：migrate 改跑 `backend/scripts/deploy_migrate.py`：有业务表、有 `alembic_version` 照旧升级；一张业务表都没有就退出码 2、提示 `prod.sh init`；
+有业务表没版本表也退出 2，不替人猜（`sys_user` 一行都没有时另说一句「像 init 半途而废，清表重跑」—— 按 admin 行判会把改过名的真实旧库当成半成品）。`prod.sh init`（= `deploy_migrate --init`）只在空库上 create_all + 种子 + 改 admin 密码 + `stamp head --purge`（版本表里可能有本地不认识的版本号，不 purge 就在表和种子提交之后才失败），**库里有业务表就拒绝、永远不 drop**。
+compose 里「镜像没有这个脚本就退回裸 `alembic upgrade head`」是给回滚留的：新 compose 配 #492 之前的旧镜像照样能起。
+
+评审（#502）补的三条，都是「顺序 / 判据」：
+- 🔴 **「空」按业务表算，不按 `alembic_version` 算。** 照旧文档在空库上跑过一次 `upgrade head` 的库，`transaction_per_migration` 让前两条
+  （空基线、全程容错的注释同步）已经提交，库里**只有**一张版本表、停在 `c0000000comments`。第一版按版本表判成「已初始化」：up 照旧
+  `NoSuchTableError` 退出 1、没有提示，`init` 又说初始化过了 —— 两头都走不通。`--init` 最后的 stamp 会把那行旧版本号覆盖到 head
+- 🔴 **交互输入密码要在建表之前问完**（两次确认）：原来 `fba init` 的交互是建表灌种子之后才问，MySQL 的 DDL 不进事务，那时 Ctrl-C 就是半成品库
+- **`up` 失败时先看 migrate 的退出码**（`cmd_up`，`dc ps -a --format '{{.ExitCode}}' migrate`）：非 0 才贴它最后 30 行日志、提 init —— compose 自己只打 `service "migrate" didn't complete successfully: exit 2`；0 或没这个容器就列 `dc ps -a`，不让人去查一个没出问题的迁移（复审）。`.env` 的值去首尾空白，和 compose 一致（`FBA_WEB_PORT= 8080` compose 照收）
+
+**实测证据**（2026-12-03，本机 PostgreSQL 专属库 + 一次性 Redis，用完已删）：
+- 修前空库 `alembic upgrade head` → 跑到 `d0000000usertz` 报 `NoSuchTableError: sys_user`；库里留下 `alembic_version = c0000000comments`、没有别的表
+- 近似镜像（同 `Dockerfile.prod` 的 `--no-install-project` 装法、源码在 `/app`、uid 1000，只是没装 ODBC、基础镜像换成本机已有的 trixie 版）+ 仓库这份 compose：
+  - 空库：`compose run migrate` 退出 2 并提示 → 真 `prod.sh init` 成功（admin 启用、test 停用、版本 = head、60 张表）→ `compose up api` 里 migrate 退出 0、api 以 prod 启动 `/health/ready` 200 → 再 `init` 拒绝、退出 1
+  - 空库上真 `bash prod.sh up`：输出里先是 compose 那句 `exit 2`，接着是 migrate 的「一张业务表都没有 … 先跑 init」，最后 `✗ 启动失败`、退出 1
+  - 容器里用旧命令 `alembic upgrade head` 把库弄成「只有版本表」→ migrate 退出 2 并提示 → `prod.sh init` 成功，`stamp_revision c0000000comments -> head` → migrate 退出 0
+- 伪终端里跑 `--init`（不设环境变量）：在第一次密码提示处按 Ctrl-C → 退出 130、库里 0 张表；正常输两次 → 先问完才出现「建表」、admin 的 hash 能验过输入的那个密码。复审两条：版本表里只有一行 `zz_from_newer_image` 的库上 `--init`，不 purge → 种子提交后 `Can't locate revision`、退出 1、留下 60 张表没版本号；purge → 退出 0、版本 = head。admin 改名后提示是「不替你猜版本」，清空 `sys_user` 后才是「半成品」
+- CI 的「首次安装（空库，照部署文档）」本地按 `bash -e` 跑过，把判定改回「有版本表就算已初始化」→ 红在第二次 `test "$code" = 2`；`test_schema_bootstrap.py` 变异 4 处各红一条
+- ⚠️ **没验的**：真 `Dockerfile.prod` 镜像（本机 apt 源拉不下来，构建卡在装 gcc 那一步）、SQL Server / MySQL 上的 `--init`
+
+## 端口和绑定地址分开写（#492）
+
+**症状**：`FBA_WEB_PORT=127.0.0.1:8080`（只绑回环）时 compose 照收，`prod.sh up` 却等满 60 秒报部署失败 —— 探活拼成了
+`http://127.0.0.1:127.0.0.1:8080`，curl 退出码 3（实测），容器其实是好的。
+**修法**：compose 是 `"${FBA_WEB_BIND:+${FBA_WEB_BIND}:}${FBA_WEB_PORT:-80}:80"`；探活按绑定地址取（全部地址走回环、具体地址走那个地址、IPv6 加方括号），
+旧写法自己拆出地址和端口；`check_web_port` 对旧写法只打弃用警告（配置键新旧并存一个 minor），两个变量一起写、或根本不是端口才失败。
+🔴 **默认不能写成 `${FBA_WEB_BIND:-0.0.0.0}`**（第一版就是，#502 评审）：原来的 `"80:80"` 不带地址，IPv4 和 IPv6 都听；显式 `0.0.0.0` 只剩 IPv4，
+而旧写法 `127.0.0.1:8080` 会拼成三段 —— 「默认行为不变」和「旧配置照常」两句都不成立。
+**实测证据**：`docker compose config` 四种输入：不设 → 无 `host_ip`、`published: "80"`（和原来一样）；`BIND=127.0.0.1 PORT=8080` 和旧写法 `PORT=127.0.0.1:8080` 都是 `host_ip: 127.0.0.1` / `8080`；只设 `PORT=8080` → 无 `host_ip`。`test_prod_sh.py` 的 `WebPortTest`（9 种探活地址 · 纯端口 / 旧写法 / 两个都写 / 坏值 ·
+compose 那一行 · up 失败分迁移 / 非迁移 · `.env` 去空白），变异 6 处（不拆旧写法 · 拒绝旧写法 · 不带日志 · 默认写回 0.0.0.0 · 不看退出码 · 不去空白）各自红。真 compose（迷你项目）上 `ps -a --format '{{.ExitCode}}'`：migrate 退出 2 → `2`、成功但 api 起不来 → `0`、没有容器 → 空。

@@ -14,7 +14,7 @@ pnpm deploy:test:down
 ## 生产环境
 
 镜像**不在部署机上构建**——CI 在 main 全绿后把 `fra-api` / `fra-web` 推到 GHCR
-（`ghcr.io/<owner>/…`；1.1.x 期间旧名字 `fba-*` 也照推，切换步骤见
+（`ghcr.io/<owner>/…`；旧名字 `fba-*` 只推到 1.1.x、1.2.x 起不再更新，切换步骤见
 [AGENTS「镜像改名」](./AGENTS.md)），部署机只管拉。所有生产命令都走同一个脚本
 `deploy/prod.sh`，它先检查配置文件存在、权限不向组 / 其他用户开放、没有
 `CHANGE_ME` 残留，然后才调 `docker compose`。`up` 会先跑 Alembic 迁移，
@@ -61,16 +61,25 @@ chown 1000:1000 .env.server && chmod 600 .env.server
 # 本机差异只写这里，compose 本身保持和仓库逐字节一致
 cat > .env <<'EOF'
 FBA_ENV_FILE=./.env.server
+FBA_WEB_BIND=127.0.0.1
 FBA_WEB_PORT=8080
 FBA_PULL_MIRROR=ghcr.nju.edu.cn
 EOF
 
-bash prod.sh pull && bash prod.sh up
+bash prod.sh pull
+# 新库只做一次：建表 + 种子 + 设 admin 密码（不设变量就在终端里问；库里有表时拒绝，永远不 drop）
+FBA_INIT_ADMIN_PASSWORD='<强口令>' bash prod.sh init
+bash prod.sh up
 ```
 
-`.env` 里那三行的含义、以及为什么不能直接去改 compose，见
+`.env` 里这几行的含义、以及为什么不能直接去改 compose，见
 [`deploy/AGENTS.md`](./AGENTS.md)。TLS 交给上游 LB / Caddy / 宝塔反代，
-这份编排只出一个明文端口。
+这份编排只出一个明文端口。**反代在同一台机器上时写 `FBA_WEB_BIND=127.0.0.1`**，
+让这个明文端口只给本机的反代用；前面没有反代、要直接对外就去掉这一行（不设时和原来一样，IPv4 / IPv6 的全部地址都听）。
+地址写进 `FBA_WEB_PORT` 的旧写法（`127.0.0.1:8080`）照样能用，但 `prod.sh` 会提示改成两行，下个 minor 版本起不再支持。
+
+漏了 `init` 的话，`up` 里的 migrate 容器退出码 2，日志里是「数据库里一张表都没有……先跑 `bash prod.sh init`」——
+迁移链只管增量，不能在空库上建出整套表（[`alembic` 分册](../apps/api/backend/alembic/AGENTS.md)）。
 
 HTTPS 站点请保留 `.env.server` 模板里的 `COOKIE_SECURE=true`，已有部署也需补上并重启 API 容器；
 该设置同时保护 refresh 和 OAuth2 state cookie。仅明文 HTTP 部署才设为 `false`。

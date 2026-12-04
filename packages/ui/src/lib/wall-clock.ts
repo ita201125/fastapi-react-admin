@@ -21,9 +21,24 @@ const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone |
 
 let displayTimeZone = browserTimeZone()
 
-/** 宿主设显示时区；传空就回到跟浏览器 */
+/** 这个运行环境的 `Intl` 认不认这个时区（后端按 zoneinfo 校验，和浏览器的 ICU 不是同一份库） */
+function supported(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 宿主设显示时区；传空就回到跟浏览器。
+ *
+ * 🔴 浏览器不认的时区也回到跟浏览器（#494）：存进来之后 `wallNow()` 每次都抛 RangeError，
+ * 日历和日期 / 时间选择器一打开就炸。
+ */
 export function setDateTimePickerTimeZone(timeZone: string | null | undefined): void {
-  displayTimeZone = timeZone || browserTimeZone()
+  displayTimeZone = timeZone && supported(timeZone) ? timeZone : browserTimeZone()
 }
 
 export function getDateTimePickerTimeZone(): string {

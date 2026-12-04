@@ -1,11 +1,12 @@
 # 生产编排 —— 唯一一份。服务器上跑的必须是这份文件的**逐字节副本**：本机差异
-# 全部走 compose 同级的 `.env`（`FBA_WEB_PORT` / `FBA_ENV_FILE` / `FBA_PULL_MIRROR`），
+# 全部走 compose 同级的 `.env`（`FBA_WEB_PORT` / `FBA_WEB_BIND` / `FBA_ENV_FILE` / `FBA_PULL_MIRROR`），
 # 不要在服务器上手改这个文件。为什么会有这条纪律，见 deploy/AGENTS.md
 # 「服务器上那份 compose 是手抄的」。
 #
 # 部署命令一律走 deploy/prod.sh —— 服务器上跑的是同一个脚本，它刻意不依赖仓库：
 #
 #     bash deploy/prod.sh pull     # 拉 CI 推到 GHCR 的镜像（可走加速器，自动 retag）
+#     bash deploy/prod.sh init     # 只在首次安装、空库上跑一次：建表 + 种子 + 设 admin 密码
 #     bash deploy/prod.sh up       # 先 migrate，成功了才起 api/worker/beat/web
 #     bash deploy/prod.sh status   # 在跑的是哪个提交、和 main 差多少
 #     bash deploy/prod.sh sync     # 服务器上更新这份 compose 的唯一正确姿势
@@ -72,13 +73,20 @@ services:
   # 部署前先备份外部数据库；Alembic 没有自动回滚。
   # 🔴 回滚到更早的版本时这里会用旧镜像跑 upgrade head：两版之间有迁移就报 Can't locate revision、整站起不来，
   # 要先用新镜像 downgrade（步骤见 deploy/README.md「回滚」，#393）。
+  #
+  # 🔴 空库（首次安装）不能直接 upgrade：迁移链不能从 base 重放（#492）。`deploy_migrate` 发现库里一张表都没有时
+  # 退出码 2、提示先跑 `bash prod.sh init`；有 alembic_version 就照旧 `alembic upgrade head`。
+  # 「文件不在就退回裸 upgrade」是给回滚留的：用这份 compose 起 #492 之前的旧镜像时，镜像里没有这个脚本。
   migrate:
     <<: *api-base
     restart: "no"
     command:
       - sh
       - -c
-      - cd /app/backend && alembic upgrade head
+      - >-
+        cd /app && if [ -f backend/scripts/deploy_migrate.py ];
+        then exec python -m backend.scripts.deploy_migrate;
+        else cd backend && exec alembic upgrade head; fi
     volumes:
       - "${FBA_ENV_FILE:-./apps/api/deploy/backend/docker-compose/.env.server}:/app/backend/.env:ro"
 
@@ -224,8 +232,11 @@ services:
     ports:
       # TLS 建议交给上游 LB / Caddy / 宝塔的反代，这里只出一个明文端口。
       # 宿主机 80 被别的东西占着（宝塔 nginx 就是），在 .env 里写
-      # FBA_WEB_PORT=8080，不要改这一行 —— 改了服务器就和仓库分叉了
-      - "${FBA_WEB_PORT:-80}:80"
+      # FBA_WEB_PORT=8080，不要改这一行 —— 改了服务器就和仓库分叉了。
+      # 绑定地址单独一个变量 FBA_WEB_BIND。前面有反代时推荐写 127.0.0.1，只让本机的反代够得着（#492）。
+      # 🔴 没设时**不带地址**，和原来的 "80:80" 一样同时监听 IPv4 + IPv6 —— 写成默认 0.0.0.0 就只剩 IPv4 了。
+      # 旧写法 FBA_WEB_PORT=127.0.0.1:8080 照样渲染成同样的结果（prod.sh 只打弃用警告），两个一起写 prod.sh 会拦
+      - "${FBA_WEB_BIND:+${FBA_WEB_BIND}:}${FBA_WEB_PORT:-80}:80"
     depends_on:
       api:
         condition: service_healthy
