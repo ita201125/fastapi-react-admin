@@ -111,9 +111,11 @@ def build_model(client: OpenAICompatClient) -> Model:
         trust_env=client.use_proxy,
         timeout=httpx2.Timeout(client.timeout, connect=min(30, client.timeout)),
     )
-    # 重试交给我们自己的失败语义（错误帧），不让 SDK 在背后把一个 120 秒的超时再重来两遍
+    # 重试次数用供应商配置的「失败重试次数」（#498：原来写死 0，那个配置存了不用）。SDK 只在流开始之前重试
+    # （连接失败 / 超时 / 408 · 409 · 429 · 5xx），和 native 引擎（`llm/client.py: stream_chat`）同一个语义。
+    # ⚠️ 超时也会重试：配 N 次时最坏要等 (N+1) × 超时，界面上那个数就是这个取舍，默认 1
     openai_client = AsyncOpenAI(
-        base_url=client.base_url, api_key=client.api_key, http_client=http_client, max_retries=0
+        base_url=client.base_url, api_key=client.api_key, http_client=http_client, max_retries=client.max_retries
     )
     return OpenAIChatModel(client.model, provider=OpenAIProvider(openai_client=openai_client))
 

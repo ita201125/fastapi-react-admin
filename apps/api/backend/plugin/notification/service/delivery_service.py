@@ -17,6 +17,7 @@ Celery `notification.deliver_pending`（每 15 秒的安全网 + 被踢）──
 from __future__ import annotations
 
 import asyncio
+import time
 
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -289,8 +290,18 @@ async def _record_bot_result(bot_id: int, values: dict[str, Any]) -> None:
         log.warning(f'群机器人 {bot_id} 更新最近结果失败：{e!s}')
 
 
-async def deliver_pending() -> dict[str, int]:
-    """worker 入口：处理到点的全部投递，返回各状态计数"""
+#: 一轮最多跑多久（#498，同 Webhook 那边 #473 的 `DELIVER_PENDING_TIME_BUDGET_SECONDS`）
+DELIVER_PENDING_TIME_BUDGET_SECONDS = 60.0
+
+
+async def deliver_pending(time_budget_seconds: float = DELIVER_PENDING_TIME_BUDGET_SECONDS) -> dict[str, int]:
+    """worker 入口：处理到点的投递，返回各状态计数。
+
+    🔴 一轮有时间预算（#498）：原来一直跑到积压清空。积压一大（群发几千封、SMTP 慢），整轮会撞上任务超时
+    （`with_timeout` = `CELERY_TASK_TIME_LIMIT`）被直接掐断 —— 正在发的那一行停在「发送中」，之后被 `reclaim_stale`
+    归成「结果未知」，而那封信可能已经发出去了。到点就**不再开始新的一行**，剩下的留给下一轮（beat 每 15 秒一次，
+    写入后还会立刻踢一次）；已经开始的那一行照常发完，不截短它的超时。本轮第一行总是发，免得预算配得比单次发送还短时一行都发不出
+    """
     from backend.plugin.notification.extensions import load_notification_extensions
     from backend.plugin.notification.service.config import load_notification_config
 
@@ -309,6 +320,8 @@ async def deliver_pending() -> dict[str, int]:
             f'通知投递：{stale} 行停在「发送中」超过 {settings.NOTIFICATION_SENDING_STALE_SECONDS} 秒，已归为结果未知'
         )
 
+    deadline = time.monotonic() + max(0.0, time_budget_seconds)
+    started = False
     last_id = 0
     batch = max(1, settings.NOTIFICATION_DELIVERY_BATCH)
     while True:
@@ -316,7 +329,12 @@ async def deliver_pending() -> dict[str, int]:
             ids = await notification_delivery_dao.due_ids(db, after_id=last_id, limit=batch, now=timezone.now())
         if not ids:
             break
-        for pk in ids:
+        for i, pk in enumerate(ids):
+            if started and time.monotonic() >= deadline:
+                # 只记这一批里没开始的；后面的批不再去取，下一轮从头扫
+                stats['deferred_by_budget'] = len(ids) - i
+                return stats
+            started = True
             # 🔴 逐行兜住（#498，同 Webhook 那边 #396）：一行抛异常（抢占 / 读行时库抖一下）原来冲出整轮，
             # 同批后面的这一轮都不发。抛了的那一行若已抢到，停在 sending，超时后由 reclaim_stale 归成「结果未知」
             try:

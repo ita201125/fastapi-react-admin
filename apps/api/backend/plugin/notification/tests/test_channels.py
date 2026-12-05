@@ -393,6 +393,29 @@ class TestWorker:
         assert calls == [max(first, second)], '排在后面的那一行照样发了'
         assert stats.get('error') == 1, stats
 
+    def test_budget_spent_leaves_the_rest_for_the_next_run(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#498：一轮有时间预算。预算用完就不再开始新的一行，留给下一轮（原来一直跑到积压清空，撞上任务超时被掐断）。
+
+        预算设 0：第一行照样发（不然预算配得比单次发送短时一行都发不出），第二行留着、下一轮发。
+        变异：去掉预算判断 → 第一轮两行都发了，红。
+        """
+        calls: list[int] = []
+        _fake_email(monkeypatch, senders.Outcome.sent, calls)
+        _enqueue_one(client)
+        uid = _call(client, _user_id, 'test')
+        _call(client, _notify, [uid])
+        assert len(_call(client, _deliveries)) == 2, '前提：有两行到点'
+
+        stats = _call(client, delivery_service.deliver_pending, time_budget_seconds=0)
+        assert len(calls) == 1, f'预算用完还在开始新的一行：{calls}'
+        assert stats.get('deferred_by_budget') == 1, stats
+        assert sorted(r.status for r in _call(client, _deliveries)) == ['pending', 'sent']
+
+        _call(client, delivery_service.deliver_pending)
+        assert len(calls) == 2, '留下的那一行下一轮要发'
+
     def test_resend_goes_to_the_current_address_not_the_snapshot(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:

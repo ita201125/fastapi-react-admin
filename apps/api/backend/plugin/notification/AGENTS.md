@@ -288,3 +288,12 @@ SQL Server 上新表不是 IDENTITY；autogenerate 和迁移后的库比对没�
 **实测证据**（2026-12-03，PostgreSQL 16 私有库 + 一次性 Redis）：四条测试修后全绿；把修复逐条改回去各自当场红 —— 不看收件人的码 →
 4xx 那 3 组红；兜底改回 `permanent` → `ConnectionError` / `TimeoutError` 两组红；去掉保存点 → 红在 `IntegrityError`（`uq_notification_read`）；
 逐行兜底只接 `ZeroDivisionError` → 红在 `RuntimeError` 冲出 `deliver_pending`。邮件 / 短信仍**没有真发过**：4xx 分类依据的是 aiosmtplib 的异常结构（`SMTPRecipientsRefused.recipients` 里每项是带 `code` 的 `SMTPRecipientRefused`，本机读源码 + 构造实例核对），不是真服务器的回包。
+
+## 🔴 投递一轮有时间预算（#498，同 Webhook 那边 #473）
+
+**症状**：积压很大时（群发几千封、SMTP 慢），整轮 `deliver_pending` 撞上任务超时被掐断，正在发的那一行停在「发送中」，
+之后被 `reclaim_stale` 归成「结果未知」—— 而那封信可能已经发出去了。
+**修法**：`deliver_pending(time_budget_seconds=60)`：到点就**不再开始新的一行**（本批剩下的记 `deferred_by_budget`，后面的批不再取），
+留给下一轮（beat 每 15 秒一次、写入后还会踢一次）；已开始的那一行照常发完，不截短超时；本轮第一行总是发。
+**实测证据**（2026-12-05，PostgreSQL）：`test_channels.py::test_budget_spent_leaves_the_rest_for_the_next_run`，预算 0 时第一轮只发 1 行、
+另一行仍是 pending，第二轮发出。变异：去掉预算判断 → 红。
