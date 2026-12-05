@@ -12,7 +12,7 @@ import pkgutil
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from pydantic import create_model
+from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.common.log import log
 from backend.plugin.ai.core.ports import ToolSpec
@@ -50,6 +50,27 @@ def _schema_from_signature(fn: Callable[..., Any], name: str) -> dict[str, Any]:
     for prop in schema.get('properties', {}).values():
         prop.pop('title', None)
     return schema
+
+
+def _args_model(fn: Callable[..., Any], name: str) -> type[BaseModel] | None:
+    """同 `_schema_from_signature` 的字段，生成**校验用**的模型（#498）。
+
+    `coerce_numbers_to_str`：模型常把 ID 当数字传（`"dept_id": 2048…`），工具一直是自己 `int()` / `str()` 的 ——
+    pydantic v2 的 `str` 字段默认拒收数字，不放开就会把原本能用的调用拦成「参数不正确」。
+    """
+    sig = inspect.signature(fn)
+    fields: dict[str, Any] = {}
+    for param_name, param in sig.parameters.items():
+        if param_name in _INJECTED_PARAMS:
+            continue
+        annotation = Any if param.annotation is inspect.Parameter.empty else param.annotation
+        default = ... if param.default is inspect.Parameter.empty else param.default
+        fields[param_name] = (annotation, default)
+    if not fields:
+        return None
+    return create_model(  # type: ignore[call-overload]
+        f'{name}_Args', __config__=ConfigDict(coerce_numbers_to_str=True), **fields
+    )
 
 
 def _owner_plugin(module: str) -> str | None:
@@ -108,6 +129,7 @@ def ai_tool(
             plugin=_owner_plugin(fn.__module__),
             wants_db='db' in inspect.signature(fn).parameters,
             wants_ctx='ctx' in inspect.signature(fn).parameters,
+            args_model=_args_model(fn, name),
         )
         _REGISTRY[name] = spec
         return fn

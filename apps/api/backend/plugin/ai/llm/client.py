@@ -16,6 +16,7 @@
 """
 
 import asyncio
+import contextlib
 import json
 
 from collections.abc import AsyncIterator
@@ -103,14 +104,21 @@ class OpenAICompatClient:
         if response_format:
             payload['response_format'] = response_format
 
-        # 🔴 「失败重试次数」只在**还没吐出任何内容之前**生效（#498）：连接失败 / 超时 / 408 · 409 · 429 · 5xx，
-        # 和 openai SDK 自己的判据一致（pydantic-ai 引擎那边直接交给 SDK 的 `max_retries`，两个引擎同一个语义）。
+        # 🔴 「失败重试次数」只在**还没吐出任何内容之前**生效（#498）：
+        # 连接失败 / 超时 / 网络错误 / 408 · 409 · 429 · 5xx，判据照 openai SDK
+        # （pydantic-ai 引擎直接交给 SDK 的 `max_retries`）。
+        # 差别：SDK 认 `Retry-After`（单次最长 120 秒），这里固定 1、2、4… 秒、最多 8 秒 —— 对话是有人在屏幕前等的。
         # 流已经开始了就不重来：前半截已经推给用户了，再来一遍是重复输出
         attempt = 0
         while True:
             try:
-                async for delta in self._stream_once(payload, can_retry=attempt < self.max_retries):
-                    yield delta
+                # aclosing：调用方提前关流（切会话 / break）时当场关掉内层，HTTP 连接跟着收尾 —— 不包的话
+                # 内层要等 GC 触发的 asyncgen 终结钩子，晚一拍，事件循环正要结束时可能根本不跑（PR #509 评审实测）
+                async with contextlib.aclosing(
+                    self._stream_once(payload, can_retry=attempt < self.max_retries)
+                ) as deltas:
+                    async for delta in deltas:
+                        yield delta
             except _RetryableError:
                 attempt += 1
                 log.warning(f'LLM 网关 {self.base_url} 请求失败，第 {attempt} 次重试')
@@ -137,16 +145,19 @@ class OpenAICompatClient:
                         if delta is not None:
                             produced = True
                             yield delta
-            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-                # 🔴 地址只进日志：这句话会经对话的错误帧发给每一个能聊天的普通用户（#317）
-                log.error(f'连不上模型网关 {self.base_url}：{e}')
-                if can_retry and not produced:
+            except httpx.TransportError as e:
+                # 同 openai SDK：连接失败 / 超时 / 网络错误 / 对端协议错误都值得再试一次 —— 但只在还没出字之前
+                retryable = isinstance(e, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError))
+                if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    # 🔴 地址只进日志：这句话会经对话的错误帧发给每一个能聊天的普通用户（#317）
+                    log.error(f'连不上模型网关 {self.base_url}：{e}')
+                if retryable and can_retry and not produced:
                     raise _RetryableError from e
-                raise errors.ServerError(msg=CONNECT_FAILED) from e
-            except httpx.ReadTimeout as e:
-                if can_retry and not produced:
-                    raise _RetryableError from e
-                raise errors.ServerError(msg=f'模型响应超时（{self.timeout} 秒）') from e
+                if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    raise errors.ServerError(msg=CONNECT_FAILED) from e
+                if isinstance(e, httpx.TimeoutException):
+                    raise errors.ServerError(msg=f'模型响应超时（{self.timeout} 秒）') from e
+                raise
 
 
 CONNECT_FAILED = '连不上模型网关，请检查供应商的接口地址和网络（详情见服务端日志）'

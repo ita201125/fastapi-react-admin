@@ -79,3 +79,37 @@ def test_arguments_to_a_tool_that_takes_none_are_still_bad_arguments(tools: None
 
 def test_well_formed_call_still_works(tools: None) -> None:
     assert _dispatch('_no_args', {}).kind == 'ok'
+
+
+@pytest.fixture
+def typed_tool() -> Iterator[list[Any]]:
+    seen: list[Any] = []
+
+    @ai_tool(name='_typed', description='收一个 ID', domain='system', perm=None)
+    async def _typed(dept_id: str) -> str:  # ruff: ignore[unused-async]
+        seen.append(dept_id)
+        return str(int(dept_id))
+
+    try:
+        yield seen
+    finally:
+        _REGISTRY.pop('_typed', None)
+
+
+@pytest.mark.parametrize('bad', [None, ['1'], {'id': '1'}])
+def test_null_or_wrong_shape_is_bad_arguments_not_an_internal_error(typed_tool: list[Any], bad: Any) -> None:
+    """PR #509 评审：必填 ID 传 null / 传成数组时，工具里的 `int(...)` 抛 TypeError ——
+    那是模型填错了，要回「参数不正确」让它改，不能被当成代码 bug。调用前先按签名生成的模型校验一遍。
+    变异：去掉调用前的校验 → 红。
+    """
+    outcome = _dispatch('_typed', {'dept_id': bad})
+    assert outcome.kind == 'failed'
+    assert outcome.payload.startswith('参数不正确'), outcome.payload
+    assert typed_tool == [], '校验没过不该进工具'
+
+
+def test_numeric_id_for_a_str_param_still_works(typed_tool: list[Any]) -> None:
+    """模型常把 ID 当数字传：原来能用，校验不能把它拦掉（`coerce_numbers_to_str`）。工具收到的还是原值"""
+    outcome = _dispatch('_typed', {'dept_id': 2048601264366944256})
+    assert outcome.kind == 'ok', outcome.payload
+    assert typed_tool == [2048601264366944256]

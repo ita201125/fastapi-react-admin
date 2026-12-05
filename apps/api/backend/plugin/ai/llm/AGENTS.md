@@ -46,7 +46,8 @@
 
 **症状**：界面上能改、能进审计，网关偶发 503 / 连接抖动时照样一次就报错。
 **根因**：native 客户端没读这个字段；pydantic-ai 引擎给 SDK 写死了 `max_retries=0`。
-**修法**：`build_client` 带上 `max_retries`。native 的 `stream_chat` 只在**还没吐出内容之前**重试（连接失败 / 超时 / 408 · 409 · 429 · 5xx，
-同 openai SDK 的判据，间隔 1、2、4… 秒，最多 8 秒），流开始后不重来（会重复输出）；pydantic-ai 引擎直接交给 SDK 的 `max_retries`。
+**修法**：`build_client` 带上 `max_retries`。native 的 `stream_chat` 只在**还没吐出内容之前**重试（连接失败 / 超时 / 网络错误 / 对端断连 / 408 · 409 · 429 · 5xx，
+同 openai SDK 的判据；间隔固定 1、2、4… 秒、最多 8 秒，不认 `Retry-After`），流开始后不重来（会重复输出）；pydantic-ai 引擎直接交给 SDK 的 `max_retries`。
+「测试连接」固定不重试（要当次真实结果和延迟）。外层套 `aclosing`：调用方提前关流时 HTTP 连接当场收尾，不等 GC。
 ⚠️ 超时也重试：配 N 次最坏要等 (N+1) × 超时，默认 1。
-**实测证据**（2026-12-05）：`tests/test_ai_llm_retry.py` 8 条（MockTransport，不连网关）。变异：native 不重试 → 3 条红；吐过字也重试 → 1 条红；pydantic 写死 0 → 1 条红。
+**实测证据**（2026-12-05）：`tests/test_ai_llm_retry.py` 12 条（MockTransport，不连网关）。变异：native 不重试 → 3 条红；吐过字也重试 → 1 条红；pydantic 写死 0 → 1 条红；去掉 aclosing → 1 条红；只认原来两种异常 → 2 条红。

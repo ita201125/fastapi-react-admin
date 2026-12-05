@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTasks
 
@@ -87,6 +88,12 @@ class ToolSpec:
     要算数据范围（`filter_data_permission_for_user`）的工具必须声明它——
     数据范围是**按调用者**算的，拿不到 user 就只能退化成"看全部"，
     而那正是最不该静默发生的事。"""
+
+    args_model: type[BaseModel] | None = None
+    """按签名生成的参数模型，dispatcher 调用前拿它校验一遍类型（#498）。不收参数的工具为 `None`。
+
+    只校验、不替换实参：工具照旧收模型传来的原值（数字 ID 由工具自己转），校验只为让「传了 null / 传成数组」
+    在调用前就回「参数不正确」，而不是在工具里 `int(None)` 抛 TypeError、被当成代码 bug。"""
 
     @property
     def schema(self) -> ToolSchema:

@@ -119,3 +119,51 @@ def test_provider_setting_reaches_both_engines(monkeypatch: pytest.MonkeyPatch) 
     c = provider_service.AiProviderService.build_client(provider)  # type: ignore[arg-type]
     assert c.max_retries == 3
     assert build_model(c).client.max_retries == 3
+
+
+@pytest.mark.parametrize(
+    'exc',
+    [httpx.ConnectTimeout('slow connect'), httpx.ReadTimeout('no first byte'), httpx.RemoteProtocolError('gw dropped')],
+)
+def test_transport_errors_before_any_output_are_retried(monkeypatch: pytest.MonkeyPatch, exc: Exception) -> None:
+    """同 openai SDK：出字之前的超时 / 网络错误 / 对端断连都重试（PR #509 评审：原来只认 ConnectError / ReadTimeout）"""
+    calls: list[int] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            exc.request = req  # type: ignore[attr-defined]
+            raise exc
+        return httpx.Response(200, content=_sse('好'))
+
+    assert _collect(_client(monkeypatch, handler, retries=1)) == '好'
+    assert len(calls) == 2
+
+
+class _Tracked(httpx.AsyncByteStream):
+    def __init__(self, closed: list[bool]) -> None:
+        self.closed = closed
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield _sse('一').split(b'data: [DONE]')[0]
+        yield _sse('二').split(b'data: [DONE]')[0]
+
+    async def aclose(self) -> None:
+        self.closed.append(True)
+
+
+def test_closing_the_stream_early_closes_the_http_response_right_away(monkeypatch: pytest.MonkeyPatch) -> None:
+    """调用方提前关流（切会话）时，上游连接要当场收尾，不能等 GC（PR #509 评审实测：包一层生成器后晚了一拍）。
+    变异：去掉 aclosing → 红。
+    """
+    closed: list[bool] = []
+    c = _client(monkeypatch, lambda _req: httpx.Response(200, stream=_Tracked(closed)), retries=1)
+
+    async def go() -> None:
+        gen = c.stream_chat([{'role': 'user', 'content': 'hi'}])
+        first = await gen.__anext__()
+        assert first.text == '一'
+        await gen.aclose()
+        assert closed == [True], 'aclose 返回时 HTTP 响应还没关'
+
+    asyncio.run(go())

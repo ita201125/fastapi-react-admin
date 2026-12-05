@@ -155,6 +155,9 @@ class AiProviderService:
         provider = await cls.get(db=db, pk=pk)
         try:
             client = cls.build_client(provider)
+            # 测试连接不重试：管理员要的是这一次的真实结果和延迟，重试会把「连不上」拖成 (N+1) × 30 秒、
+            # 成功时的 latency 也会算进失败的那几次（PR #509 评审）
+            client.max_retries = 0
         except errors.BaseExceptionError as e:
             # 密钥解不开 / 没配：这就是「测试连接」要告诉管理员的结论，不是一个 500（#395）
             return TestAiProviderResult(ok=False, message=e.msg, latency_ms=None)

@@ -131,6 +131,18 @@ def _argument_problem(spec: ToolSpec, arguments: dict[str, Any]) -> str | None:
     return '；'.join(problems) or None
 
 
+def _shape_error(spec: ToolSpec, arguments: dict[str, Any]) -> str | None:
+    """按签名生成的模型校验类型 / 形状（#498）。只返回 `*_type` / `*_parsing` 类错误，取值范围的错误留给工具自己"""
+    if spec.args_model is None:
+        return None
+    try:
+        spec.args_model.model_validate(arguments)
+    except ValidationError as e:
+        if any(err['type'].endswith(('_type', '_parsing')) for err in e.errors()):
+            return _error_text(e)
+    return None
+
+
 def _stringify(result: Any) -> str:
     """把工具返回值转成给模型看的字符串（截断，不是完整数据）"""
     if isinstance(result, str):
@@ -239,6 +251,22 @@ class ToolDispatcher:
             return DispatchOutcome(
                 kind='failed',
                 payload=f'参数不正确：{problem}。请按工具说明补齐后重新调用。',
+                summary=f'{spec.name} 参数错误',
+                perm=spec.perm,
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+        # 类型也在调用前对一遍（#498）：必填 ID 传了 null / 传成数组时，工具里的 `int(role_id)` 抛的是 TypeError，
+        # 而工具内部的 TypeError 现在按代码 bug 处理（记日志、回「工具内部出错」）—— 模型就没法据此改参数了
+        # 只拦**类型 / 形状**不对的（`*_type` / `*_parsing`）；取值范围（枚举值不对之类）照旧交给工具自己报 ——
+        # 工具的话更具体（「菜单类型只能是 …（内嵌页请在菜单管理里建）」），通用校验只会说「输入应为 …」
+        shape_error = _shape_error(spec, call.arguments)
+        if shape_error is not None:
+            await self._audit(
+                ctx, call, ToolInvocationStatus.FAILED, perm=spec.perm, error=shape_error, started=started
+            )
+            return DispatchOutcome(
+                kind='failed',
+                payload=f'参数不正确：{shape_error}。请按工具说明改正后重新调用。',
                 summary=f'{spec.name} 参数错误',
                 perm=spec.perm,
                 duration_ms=int((time.perf_counter() - started) * 1000),
