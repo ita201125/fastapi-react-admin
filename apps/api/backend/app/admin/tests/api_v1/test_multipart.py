@@ -487,6 +487,82 @@ def test_commit_that_landed_but_raised_keeps_the_object(isolated_upload_dir: Pat
     assert len(finals) == 1, f'记录已落库，对象却被删了：{finals}'
 
 
+def _slow_complete(monkeypatch: pytest.MonkeyPatch, *, max_hold: float = 30 * 60) -> Any:
+    """TTL 1 秒、每 0.3 秒续一次、合并拖 2.5 秒的 complete；返回 1.8 秒时（已超过 TTL）锁在不在、合并完锁在不在"""
+    import backend.app.admin.service.multipart_service as mod
+
+    monkeypatch.setattr(mod, '_LOCK_TTL', 1)
+    monkeypatch.setattr(mod, '_LOCK_RENEW_EVERY', 0.3)
+    monkeypatch.setattr(mod, '_LOCK_MAX_HOLD', max_hold)
+    real_assemble = mod.MultipartService._assemble
+
+    async def slow_assemble(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(2.5)
+        return await real_assemble(*args, **kwargs)
+
+    monkeypatch.setattr(mod.MultipartService, '_assemble', staticmethod(slow_assemble))
+    seen: dict[str, Any] = {}
+
+    async def go(svc: Any, db: Any) -> None:
+        uid = (await svc.init(db=db, user_id=1, name='slow.zip', size=1, public=False))['upload_id']
+
+        async def one_byte() -> AsyncIterator[bytes]:  # ruff: ignore[unused-async] - 异步生成器，ruff 误报
+            yield b'x'
+
+        await svc.put_part(db=db, upload_id=uid, part=1, user_id=1, body=one_byte(), content_length=1)
+        key = mod._lock_key(uid)
+        task = asyncio.create_task(svc.complete(db=db, upload_id=uid, user_id=1))
+        await asyncio.sleep(1.8)  # 已经超过 TTL
+        seen['during'] = bool(await mod.redis_client.exists(key))
+        seen['record'] = await task
+        seen['after'] = bool(await mod.redis_client.exists(key))
+
+    _with_service(go)
+    return seen
+
+
+def test_lock_is_renewed_while_assembling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 #493：合并比锁的 TTL 久时，锁要一直续着 —— 原来固定 ex=600，超过就过期，重试能再进来拼一份。
+    变异：不起续期任务 → 「合并途中锁还在」红。
+    """
+    seen = _slow_complete(monkeypatch)
+    assert seen['during'], '合并还没完，锁已经过期了'
+    assert not seen['after'], '合并完锁没放掉'
+
+
+def test_renewal_survives_a_redis_blip(monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 PR #508 评审：续期碰上 Redis 网络错误（不是 LockError）—— 原来续期就此停掉，而且异常从 finally 冒出去，
+    成功的合并变成 500、锁也不放。现在记一条、下一轮接着续。
+    变异：`_keep_lock` 只接 LockNotOwnedError → 红。
+    """
+    from redis.asyncio.lock import Lock
+    from redis.exceptions import ConnectionError as RedisConnectionError
+
+    real = Lock.reacquire
+    calls = {'n': 0}
+
+    async def flaky(self: Lock) -> bool:
+        calls['n'] += 1
+        if calls['n'] == 1:
+            raise RedisConnectionError('pytest: 网络抖了一下')
+        return await real(self)
+
+    monkeypatch.setattr(Lock, 'reacquire', flaky)
+    seen = _slow_complete(monkeypatch)
+    assert seen['record'] is not None, '合并成功的请求不能因为续期抖了一下就失败'
+    assert seen['during'], '抖过一次之后没有接着续'
+    assert not seen['after'], '合并完锁没放掉'
+
+
+def test_renewal_stops_at_the_hold_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """合并卡死时不能永远续着（用户会一直 409）：续满 `_LOCK_MAX_HOLD` 就停，锁 TTL 后自然放开。
+    变异：去掉上限 → 红。
+    """
+    seen = _slow_complete(monkeypatch, max_hold=0.6)
+    assert not seen['during'], '超过持锁上限还在续'
+    assert seen['record'] is not None
+
+
 # ─── 存储 ───────────────────────────────────────────────────────────────────
 
 
