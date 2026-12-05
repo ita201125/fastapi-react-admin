@@ -14,6 +14,7 @@
 - 会话 24 小时没有动静就过期（每传一片续一次期）；过期会话留下的分片由 `maintenance.purge_stale_multipart` 清掉
 """
 
+import asyncio
 import contextlib
 import dataclasses
 import hashlib
@@ -25,6 +26,8 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
+from redis.asyncio.lock import Lock
+from redis.exceptions import LockError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -107,6 +110,22 @@ def _parts_key(upload_id: str) -> str:
 
 def _lock_key(upload_id: str) -> str:
     return f'{settings.FILE_MULTIPART_REDIS_PREFIX}:{upload_id}:lock'
+
+
+#: 合并锁的 TTL 和续期间隔：进程崩在合并途中时，锁最多这么久就自动放开
+_LOCK_TTL = 60
+_LOCK_RENEW_EVERY = _LOCK_TTL / 3
+
+
+async def _keep_lock(lock: Lock, upload_id: str) -> None:
+    """合并期间给锁续期，直到被取消。续不上（锁已经不是自己的了）只记日志：拼接照常做完，不在半路扔掉"""
+    while True:
+        await asyncio.sleep(_LOCK_RENEW_EVERY)
+        try:
+            await lock.reacquire()
+        except LockError as e:
+            log.warning(f'分片合并 {upload_id} 的锁续期失败（可能已经过期被别人拿走）：{e}')
+            return
 
 
 class MultipartService:
@@ -290,9 +309,14 @@ class MultipartService:
         # 🔴 complete 时再校验一次：init 之后管理员可能调低了上限 / 收紧了白名单
         file_type = verify_upload(session.name, session.size, public=session.public)
 
-        # 两个请求同时 complete（双击、网络重试）只让一个去拼：另一个拼出来的是第二份对象和第二条记录
-        if not await redis_client.set(_lock_key(upload_id), '1', nx=True, ex=600):
+        # 两个请求同时 complete（双击、网络重试）只让一个去拼：另一个拼出来的是第二份对象和第二条记录。
+        # 🔴 锁要在合并期间续期（#493）：原来固定 ex=600，大文件拼超过 10 分钟锁就过期，客户端超时重试能再进来拼一份，
+        # 两边都查不到对方没提交的记录 —— 落两份对象、两条记录。带令牌的锁 + 后台续期：进程崩了最多 TTL 秒就自动放开，
+        # 只有持锁的这个请求续得了、放得了（别人的锁不会被这里的 finally 误删）
+        lock = redis_client.lock(_lock_key(upload_id), timeout=_LOCK_TTL)
+        if not await lock.acquire(blocking=False):
             raise errors.ConflictError(msg=t('error.file.upload_finalizing'))
+        keeper = asyncio.create_task(_keep_lock(lock, upload_id))
         try:
             record, discard = await MultipartService._assemble(db, session, file_type.value, user_id)
             # 🔴 先提交、再删分片和会话（#493）：反过来的话提交失败（连接抖动、死锁牺牲）时记录回滚了，
@@ -316,7 +340,11 @@ class MultipartService:
             # 清理放在锁里：先放锁的话，双击 / 重试的第二个请求能进来读正在被删的分片，拿到一个误导的「上传失败」
             await MultipartService._drop(await MultipartService._parts_target(db, session.storage_id), session)
         finally:
-            await redis_client.delete(_lock_key(upload_id))
+            keeper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await keeper
+            with contextlib.suppress(LockError):
+                await lock.release()
         return record
 
     @staticmethod

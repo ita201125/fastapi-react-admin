@@ -487,6 +487,41 @@ def test_commit_that_landed_but_raised_keeps_the_object(isolated_upload_dir: Pat
     assert len(finals) == 1, f'记录已落库，对象却被删了：{finals}'
 
 
+def test_lock_is_renewed_while_assembling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 #493：合并比锁的 TTL 久时，锁要一直续着 —— 原来固定 ex=600，超过就过期，重试能再进来拼一份。
+
+    TTL 调到 1 秒、让合并拖 2.5 秒：合并途中锁必须还在，合并完必须放掉。
+    变异：不起续期任务 → 「合并途中锁还在」红。
+    """
+    import backend.app.admin.service.multipart_service as mod
+
+    monkeypatch.setattr(mod, '_LOCK_TTL', 1)
+    monkeypatch.setattr(mod, '_LOCK_RENEW_EVERY', 0.3)
+    real_assemble = mod.MultipartService._assemble
+
+    async def slow_assemble(*args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(2.5)
+        return await real_assemble(*args, **kwargs)
+
+    monkeypatch.setattr(mod.MultipartService, '_assemble', staticmethod(slow_assemble))
+
+    async def go(svc: Any, db: Any) -> None:
+        uid = (await svc.init(db=db, user_id=1, name='slow.zip', size=1, public=False))['upload_id']
+
+        async def one_byte() -> AsyncIterator[bytes]:  # ruff: ignore[unused-async] - 异步生成器，ruff 误报
+            yield b'x'
+
+        await svc.put_part(db=db, upload_id=uid, part=1, user_id=1, body=one_byte(), content_length=1)
+        key = mod._lock_key(uid)
+        task = asyncio.create_task(svc.complete(db=db, upload_id=uid, user_id=1))
+        await asyncio.sleep(1.8)  # 已经超过 TTL
+        assert await mod.redis_client.exists(key), '合并还没完，锁已经过期了'
+        await task
+        assert not await mod.redis_client.exists(key), '合并完锁没放掉'
+
+    _with_service(go)
+
+
 # ─── 存储 ───────────────────────────────────────────────────────────────────
 
 
