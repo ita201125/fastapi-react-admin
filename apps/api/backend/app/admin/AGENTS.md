@@ -497,4 +497,4 @@ PostgreSQL 上 1 条 `test_mfa.py` 的并发用例整套跑时红过一次，单
 变异各自打红：`update_password` 不传 `current_hash` · 写入侧不抬下界 · 读取侧不兜底 · schema 不传 `for_write` · 读取侧也收紧（红在「不该记 ERROR」，日志原文同上）。
 回归：密码 / 动态配置 / 登录事件 / 改密 / 认证 / 导入 / 用户快照 / prod 配置检查 / i18n 共 119 条，PostgreSQL 私有库全绿。**没验过**：移动端真机上那条提示（只过了 typecheck 和 lint）。
 
-🔴 **分片合并锁要续期，不能写死 TTL（#493）**：原来 `SET NX EX=600`，合并超过 10 分钟锁过期、重试再拼一份（两份对象两条记录，不报错）。现在用带令牌的 `redis_client.lock(timeout=60)` + 合并期间每 20 秒 `reacquire()`，`finally` 取消续期再 `release()`。实测：`test_lock_is_renewed_while_assembling`（TTL 1 秒、合并拖 2.5 秒）不起续期 → 红。
+🔴 **分片合并锁要续期，不能写死 TTL（#493）**：原来 `SET NX EX=600`，合并超过 10 分钟锁过期、重试再拼一份（两份对象两条记录，不报错）。现在用带令牌的 `redis_client.lock(timeout=60)` + 合并期间每 20 秒 `reacquire()`，`finally` 取消续期再 `release()`；续期只在 `LockNotOwnedError` 时停（Redis 抖一下不能停、也不能从 finally 冒成 500），续满 30 分钟封顶（合并卡死时不至于永远 409）。实测：TTL 1 秒、合并拖 2.5 秒的三条（续期 / Redis 抖一次 / 持锁上限），各自的变异都红。

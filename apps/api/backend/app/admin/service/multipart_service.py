@@ -27,7 +27,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from redis.asyncio.lock import Lock
-from redis.exceptions import LockError
+from redis.exceptions import LockNotOwnedError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -115,17 +115,39 @@ def _lock_key(upload_id: str) -> str:
 #: 合并锁的 TTL 和续期间隔：进程崩在合并途中时，锁最多这么久就自动放开
 _LOCK_TTL = 60
 _LOCK_RENEW_EVERY = _LOCK_TTL / 3
+#: 续期的总上限。合并卡死在一个永不返回的 await 上（NAS 挂载卡住、存储一直挂着）时，事件循环照转、续期照续，
+#: 锁就永远不放、用户一直 409；到上限就不再续，锁 TTL 后自然放开（原来固定 600 秒，这里给大文件留足余量）
+_LOCK_MAX_HOLD = 30 * 60
 
 
 async def _keep_lock(lock: Lock, upload_id: str) -> None:
-    """合并期间给锁续期，直到被取消。续不上（锁已经不是自己的了）只记日志：拼接照常做完，不在半路扔掉"""
-    while True:
+    """合并期间给锁续期，直到被取消。
+
+    🔴 只有「锁已经不是自己的了」（`LockNotOwnedError`）才停；Redis 抖一下（连接错误 / 超时）记一条、下一轮接着续 ——
+    60 秒 TTL、每 20 秒续一次，能扛两次失败。原来只接 `LockError`：一次网络抖动续期就此停掉，
+    而这个异常还会从 `finally` 的 `await keeper` 冒出去，把一次成功的合并变成 500、
+    挡住后面的 `release()`（PR #508 评审实测）
+    """
+    held = 0.0
+    while held < _LOCK_MAX_HOLD:
         await asyncio.sleep(_LOCK_RENEW_EVERY)
+        held += _LOCK_RENEW_EVERY
         try:
             await lock.reacquire()
-        except LockError as e:
-            log.warning(f'分片合并 {upload_id} 的锁续期失败（可能已经过期被别人拿走）：{e}')
+        except LockNotOwnedError as e:
+            log.warning(f'分片合并 {upload_id} 的锁已经不是自己的了（可能过期被别人拿走），停止续期：{e}')
             return
+        except Exception as e:
+            log.warning(f'分片合并 {upload_id} 的锁续期失败，下一轮再试：{e!r}')
+    log.error(f'分片合并 {upload_id} 已持锁 {_LOCK_MAX_HOLD} 秒仍未结束，停止续期（锁 {_LOCK_TTL} 秒后自然放开）')
+
+
+async def _stop_keeper(keeper: asyncio.Task[None]) -> None:
+    """取消续期任务并等它收尾。不把它的异常抛出去，也不吞掉**外层**请求的取消（`asyncio.wait` 不传播取消）"""
+    keeper.cancel()
+    await asyncio.wait([keeper])
+    if not keeper.cancelled() and keeper.exception() is not None:
+        log.warning(f'分片合并锁的续期任务异常结束：{keeper.exception()!r}')
 
 
 class MultipartService:
@@ -340,11 +362,12 @@ class MultipartService:
             # 清理放在锁里：先放锁的话，双击 / 重试的第二个请求能进来读正在被删的分片，拿到一个误导的「上传失败」
             await MultipartService._drop(await MultipartService._parts_target(db, session.storage_id), session)
         finally:
-            keeper.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await keeper
-            with contextlib.suppress(LockError):
-                await lock.release()
+            try:
+                await _stop_keeper(keeper)
+            finally:
+                with contextlib.suppress(Exception):
+                    # 只放自己的锁（令牌对不上抛 LockNotOwnedError）；Redis 连不上也不能盖掉合并本身的结果 / 异常
+                    await lock.release()
         return record
 
     @staticmethod
