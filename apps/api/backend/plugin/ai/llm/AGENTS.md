@@ -41,3 +41,12 @@
 **实测证据**（2026-11-21）：`tests/test_ai_key_and_lock.py`，修前：换密钥 / 长度不对两种 `build_client` 抛裸 `ValueError`
 （`Invalid padding bytes` · `Invalid key size (40) for AES`）、对话流抛异常而不是 `error` 帧、「测试连接」在 TestClient 里冒出
 `ValueError`；修后全绿，AI 插件 179 条全过。非十六进制的密钥修前就是业务错误（那条参数修前也绿）。
+
+## 🔴 供应商的「失败重试次数」原来存了不用（#498）
+
+**症状**：界面上能改、能进审计，网关偶发 503 / 连接抖动时照样一次就报错。
+**根因**：native 客户端没读这个字段；pydantic-ai 引擎给 SDK 写死了 `max_retries=0`。
+**修法**：`build_client` 带上 `max_retries`。native 的 `stream_chat` 只在**还没吐出内容之前**重试（连接失败 / 超时 / 408 · 409 · 429 · 5xx，
+同 openai SDK 的判据，间隔 1、2、4… 秒，最多 8 秒），流开始后不重来（会重复输出）；pydantic-ai 引擎直接交给 SDK 的 `max_retries`。
+⚠️ 超时也重试：配 N 次最坏要等 (N+1) × 超时，默认 1。
+**实测证据**（2026-12-05）：`tests/test_ai_llm_retry.py` 8 条（MockTransport，不连网关）。变异：native 不重试 → 3 条红；吐过字也重试 → 1 条红；pydantic 写死 0 → 1 条红。

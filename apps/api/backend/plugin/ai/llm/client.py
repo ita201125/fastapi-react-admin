@@ -15,6 +15,7 @@
   配错的表现都是纯超时，看起来像"网关挂了"。默认 `False`（直连）
 """
 
+import asyncio
 import json
 
 from collections.abc import AsyncIterator
@@ -49,6 +50,7 @@ class OpenAICompatClient:
         timeout: int = 120,
         verify_ssl: bool = True,
         use_proxy: bool = False,
+        max_retries: int = 0,
     ) -> None:
         # base_url 必须带 /v1（供应商配置那一层已经校验过），这里只做尾斜杠归一
         self.base_url = base_url.rstrip('/')
@@ -57,6 +59,8 @@ class OpenAICompatClient:
         self.timeout = timeout
         self.verify_ssl = verify_ssl
         self.use_proxy = use_proxy
+        #: 供应商配置的「失败重试次数」（#498：原来存了不用）。判据见 `stream_chat`
+        self.max_retries = max(0, max_retries)
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -99,28 +103,67 @@ class OpenAICompatClient:
         if response_format:
             payload['response_format'] = response_format
 
+        # 🔴 「失败重试次数」只在**还没吐出任何内容之前**生效（#498）：连接失败 / 超时 / 408 · 409 · 429 · 5xx，
+        # 和 openai SDK 自己的判据一致（pydantic-ai 引擎那边直接交给 SDK 的 `max_retries`，两个引擎同一个语义）。
+        # 流已经开始了就不重来：前半截已经推给用户了，再来一遍是重复输出
+        attempt = 0
+        while True:
+            try:
+                async for delta in self._stream_once(payload, can_retry=attempt < self.max_retries):
+                    yield delta
+            except _RetryableError:
+                attempt += 1
+                log.warning(f'LLM 网关 {self.base_url} 请求失败，第 {attempt} 次重试')
+                await asyncio.sleep(_retry_delay(attempt))
+            else:
+                return
+
+    async def _stream_once(self, payload: dict[str, Any], *, can_retry: bool) -> AsyncIterator[StreamDelta]:
+        """发一次请求。还没吐出内容、又允许重试时，值得重试的失败抛 `_RetryableError`；其余照常翻译成 ServerError"""
+        produced = False
         async with self._client() as client:
             try:
                 async with client.stream('POST', f'{self.base_url}/chat/completions', json=payload) as response:
                     if response.status_code != 200:
                         body = (await response.aread()).decode('utf-8', errors='replace')
                         log.error(f'LLM 网关 {self.base_url} 返回 {response.status_code}: {body[:500]}')
+                        if can_retry and _retryable_status(response.status_code):
+                            raise _RetryableError
                         # 把网关的状态码翻译成一句人能懂的话；响应体只进日志（见 `_explain_http_error`）
                         raise errors.ServerError(msg=_explain_http_error(response.status_code))
 
                     async for line in response.aiter_lines():
                         delta = _parse_sse_line(line)
                         if delta is not None:
+                            produced = True
                             yield delta
-            except httpx.ConnectError as e:
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                 # 🔴 地址只进日志：这句话会经对话的错误帧发给每一个能聊天的普通用户（#317）
                 log.error(f'连不上模型网关 {self.base_url}：{e}')
+                if can_retry and not produced:
+                    raise _RetryableError from e
                 raise errors.ServerError(msg=CONNECT_FAILED) from e
             except httpx.ReadTimeout as e:
+                if can_retry and not produced:
+                    raise _RetryableError from e
                 raise errors.ServerError(msg=f'模型响应超时（{self.timeout} 秒）') from e
 
 
 CONNECT_FAILED = '连不上模型网关，请检查供应商的接口地址和网络（详情见服务端日志）'
+
+
+class _RetryableError(Exception):
+    """网关回了一个值得重试的状态码（只在 `stream_chat` 里用来跳到下一次尝试）"""
+
+
+def _retryable_status(status: int) -> bool:
+    """同 openai SDK 的 `_should_retry`：超时 / 冲突 / 限流 / 服务端错误"""
+    return status in (408, 409, 429) or status >= 500
+
+
+def _retry_delay(attempt: int) -> float:
+    """第 n 次重试前等多久：1、2、4… 秒，最多 8 秒"""
+    return float(min(2 ** (attempt - 1), 8))
 
 
 def _explain_http_error(status: int) -> str:

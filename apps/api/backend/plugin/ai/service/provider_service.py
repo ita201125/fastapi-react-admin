@@ -142,6 +142,7 @@ class AiProviderService:
             timeout=provider.timeout,
             verify_ssl=provider.verify_ssl,
             use_proxy=provider.use_proxy,
+            max_retries=provider.max_retries,
         )
 
     @classmethod

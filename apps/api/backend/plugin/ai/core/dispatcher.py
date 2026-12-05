@@ -106,7 +106,15 @@ def _error_text(e: Exception) -> str:
         if isinstance(e, IntegrityError):
             return '数据库拒绝了这次写入：违反唯一或关联约束，常见原因是已存在同名 / 同编码的记录'
         return '数据库操作失败，详情已记入服务端日志'
+    if isinstance(e, TypeError):
+        # 走到这里的 TypeError 是代码 bug，不是模型填错了参数（那种 `_argument_problem` 先拦下了）。
+        # 原文（`dept_list() got an unexpected keyword argument …`）对模型和用户都没用，调用方已把堆栈记进日志（#498）
+        return '工具内部出错，详情已记入服务端日志'
     return getattr(e, 'msg', None) or str(e) or type(e).__name__
+
+
+class _SignatureMismatchError(TypeError):
+    """实参和工具函数的签名对不上（`_invoke` 调用前 `bind` 出来的），和工具**内部**抛的 TypeError 分开"""
 
 
 def _argument_problem(spec: ToolSpec, arguments: dict[str, Any]) -> str | None:
@@ -267,7 +275,7 @@ class ToolDispatcher:
                 try:
                     preview = await self._invoke(spec.preview, call, ctx) if spec.preview else None
                 except Exception as e:
-                    if isinstance(e, SQLAlchemyError):
+                    if isinstance(e, (SQLAlchemyError, TypeError)):
                         # `_error_text` 只给一句通用话，原文得留在日志里，不然没法查
                         log.exception(f'AI 工具 {spec.name} 预演失败')
                     reason = _error_text(e)
@@ -306,19 +314,20 @@ class ToolDispatcher:
             async with ctx.db.begin_nested():
                 result = await self._invoke(spec.handler, call, ctx)
                 await ctx.db.flush()
-        except TypeError as e:
-            del ctx.background_tasks.tasks[task_count:]
-            # 模型填错参数属于日常，不是系统故障——把错误回给它让它重填
-            await self._audit(ctx, call, ToolInvocationStatus.FAILED, perm=spec.perm, error=str(e), started=started)
-            return DispatchOutcome(
-                kind='failed',
-                payload=f'参数不正确：{e}',
-                summary=f'{spec.name} 参数错误',
-                perm=spec.perm,
-                duration_ms=int((time.perf_counter() - started) * 1000),
-            )
         except Exception as e:
             del ctx.background_tasks.tasks[task_count:]
+            if isinstance(e, _SignatureMismatchError) and not (spec.parameters or {}).get('properties'):
+                # 工具不收参数、模型却传了（schema 是空的，`_argument_problem` 查不出多余项）：属于日常，回给它让它重填
+                await self._audit(ctx, call, ToolInvocationStatus.FAILED, perm=spec.perm, error=str(e), started=started)
+                return DispatchOutcome(
+                    kind='failed',
+                    payload=f'参数不正确：{e}',
+                    summary=f'{spec.name} 参数错误',
+                    perm=spec.perm,
+                    duration_ms=int((time.perf_counter() - started) * 1000),
+                )
+            # 🔴 其余 TypeError 都是代码 bug（#498）：参数已经按工具 schema（从签名生成）查过了，剩下的是工具内部
+            # 调错了函数之类。原来一律回「参数不正确」、不记日志：模型拿同样的参数重试到轮数上限，像模型笨、不像代码坏
             log.exception(f'AI 工具 {spec.name} 执行失败')
             reason = _error_text(e)
             await self._audit(ctx, call, ToolInvocationStatus.FAILED, perm=spec.perm, error=reason, started=started)
@@ -358,6 +367,10 @@ class ToolDispatcher:
             kwargs['db'] = ctx.db
         if 'ctx' in params:
             kwargs['ctx'] = ctx
+        try:
+            inspect.signature(fn).bind(**kwargs)
+        except TypeError as e:
+            raise _SignatureMismatchError(str(e)) from e
         # 数据变更审计（#260）：AI 工具改的数据记成「AI 助手」来源，操作人是发起对话的人。
         # 操作人显式传：网页对话是流式响应，跑到这里时请求上下文可能已经收尾了
         ref = f'{ctx.channel} {call.name}' if ctx.channel else call.name
