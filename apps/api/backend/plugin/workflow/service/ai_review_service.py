@@ -34,6 +34,7 @@ from sqlalchemy import exists, func, select, update
 
 from backend.common.exception import errors
 from backend.common.i18n import t
+from backend.common.llm.config import LlmNotConfiguredError, configured_client
 from backend.common.log import log
 from backend.plugin.workflow.enums import PERM_MONITOR, PERM_REASSIGN, PERM_TERMINATE, InstanceStatus
 from backend.plugin.workflow.model import WfActionRecord, WfAiReview, WfDefinition, WfInstance
@@ -286,21 +287,20 @@ async def _read_attachments(
     return for_model, audit
 
 
-async def _build_client(db: AsyncSession) -> Any:
-    """取默认模型供应商的客户端。单独一个函数：测试里替换掉它，不打真模型"""
+async def _build_client(db: AsyncSession) -> Any:  # ruff: ignore[unused-async] —— 调用方和测试替身都按 async 用
+    """按 `LLM_*` 配置取模型客户端（#511）。单独一个函数：测试里替换掉它，不打真模型。
+
+    没配置时存的是 `no_provider` 这个 key。`no_ai_plugin` 已经不会再产生，但语言包里留着：老的预审记录里存的就是它
+    """
     try:
-        from backend.plugin.ai.crud.crud_provider import ai_provider_dao
-        from backend.plugin.ai.service.provider_service import ai_provider_service
-    except ImportError as e:
-        raise _ReviewError(f'{_KEY_PREFIX}no_ai_plugin') from e
-    provider = await ai_provider_dao.get_default(db)
-    if provider is None:
-        raise _ReviewError(f'{_KEY_PREFIX}no_provider')
-    return ai_provider_service.build_client(provider)
+        return configured_client()
+    except LlmNotConfiguredError as e:
+        log.warning(f'预审取不到模型：{e}')
+        raise _ReviewError(f'{_KEY_PREFIX}no_provider') from e
 
 
 async def _complete(client: Any, messages: list[dict[str, str]]) -> tuple[str, dict[str, int] | None]:
-    """流式接口拼成整段（AI 插件的客户端只有流式这一种）"""
+    """流式接口拼成整段（客户端只有流式这一种）"""
     parts: list[str] = []
     usage = None
     async for delta in client.stream_chat(messages, temperature=0):

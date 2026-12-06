@@ -582,6 +582,19 @@ class Settings(BaseSettings):
     GRAFANA_METRICS_PATH: str = '/metrics'
     GRAFANA_PROMETHEUS_EXEMPLAR_TRACE_ID_KEY: str = 'TraceID'
 
+    # 模型网关（#511）：业务里「调一次模型」的功能用这一份，如审批的预审 / 填单 / 设计器生成。
+    # OpenAI 兼容接口，`LLM_BASE_URL` 必须带 /v1（如 https://api.deepseek.com/v1）。可以直接指向 agent 中枢的模型网关，
+    # 这样密钥、计费、换模型都在中枢那边管。三项任一为空 = 没配置：用到的功能当场报明确的错，不会静默隐藏入口
+    LLM_BASE_URL: str = ''
+    LLM_API_KEY: str = ''
+    LLM_MODEL: str = ''
+    LLM_TIMEOUT: int = 120  # 单次请求超时（秒）
+    # 内网网关自签证书时关掉；代理走不走看部署位置，配错的表现都是纯超时（见 common/llm/client.py 模块注释）
+    LLM_VERIFY_SSL: bool = True
+    LLM_USE_PROXY: bool = False
+    # 还没吐出内容之前的失败重试次数；超时也重试，最坏要等 (N+1) × LLM_TIMEOUT
+    LLM_MAX_RETRIES: int = 1
+
     ##################################################
     # [ App ] task
     ##################################################

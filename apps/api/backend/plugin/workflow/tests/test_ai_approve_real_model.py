@@ -14,7 +14,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from backend.app.task.celery import celery_app
-from backend.plugin.ai.llm.client import OpenAICompatClient
+from backend.common.llm.client import OpenAICompatClient
 from backend.plugin.workflow.service import ai_approve_service, ai_review_service
 from backend.plugin.workflow.tests.test_ai_approve import _after, _define, _flow
 from backend.plugin.workflow.tests.test_ai_review import Login, Uid, _start

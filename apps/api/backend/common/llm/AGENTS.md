@@ -1,7 +1,27 @@
-# plugin/ai/llm —— 调模型网关的客户端，和失败时给人看的那句话
+# common/llm —— 调模型网关的客户端，和失败时给人看的那句话
 
-> 这份文件是 [AI 插件分册](../AGENTS.md) 的**子分册**（内网网关的 `verify_ssl` / `trust_env` 两条约束在那一份）。
+> 这份文件是 [公共层分册](../AGENTS.md) 的**子分册**。客户端原来在 `plugin/ai/llm/`，#511 搬到公共层：审批的 AI 功能
+> 是业务调一次模型，不该依赖 AI 插件。`plugin/ai/llm/client.py` 留了一层转发，AI 插件删掉（#514）时一起删。
+> 内网网关的 `verify_ssl` / `trust_env` 两条约束写在 `client.py` 的模块注释里。下面 #395 / #498 两节讲的是 AI 插件的「模型供应商」，那部分随 #514 删掉。
 > 跨模块纪律在根分册；新增结论写进离代码最近的分册。
+
+
+## 业务调模型走 `LLM_*` 配置，不经过 AI 插件（#511）
+
+`config.py: configured_client()` 按 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`（必填）和
+`LLM_TIMEOUT` / `LLM_VERIFY_SSL` / `LLM_USE_PROXY` / `LLM_MAX_RETRIES`（可选）现建一个客户端，每次现读 `settings`、不缓存。
+审批的预审 / 填单 / 设计器生成都从这里取（`plugin/workflow/service/ai_assist.py: build_client`、`ai_review_service._build_client`）。
+
+- 🔴 **七项都要带进客户端**。漏一个的表现不像漏配置：漏 `verify_ssl` 是「内网证书验不过」，漏 `use_proxy` 是纯超时，
+  漏 `max_retries` 是网关抖一下就报错 —— 三种看起来都像「网关挂了」
+- **没配全抛 `LlmNotConfiguredError`，调用方翻成「管理员还没有配置模型」**（硬纪律 9）。缺了哪几项只进日志：
+  那句话会回给每一个点「AI 填单」的普通员工
+- 超时 1–600、重试 0–5，越界也当没配好（同原来的供应商表单）：超时 0 时每次当场超时，看起来像网关挂了
+- 字段必须在 `conf.py` 里声明（不能只写 `plugin.toml`），否则容器环境变量覆盖不了
+
+**实测证据**（2026-12-06，PostgreSQL 私有测试库）：`tests/test_llm_config.py` 13 条（含超时 / 重试次数越界）+
+`test_ai_fill.py::test_no_model_configured_says_so_instead_of_hiding` + `test_ai_review.py::test_no_model_configured_fails_visibly`；
+审批插件 + AI 插件 + i18n 共 390 条过。变异：`configured_client` 漏传 `max_retries` → 第一条红。
 
 ## 🔴 报错里不带上游响应体和网关地址（#317）
 
@@ -15,7 +35,7 @@
 🔴 **顺着异常链（`__cause__` / `__context__`）按类型认**，不看最外层的类名：pydantic-ai 把 openai 的 `APIConnectionError` /
 `APITimeoutError` 包成 `ModelAPIError` 再 `raise … from e`，只看最外层的话同一次断网 pydantic_ai 引擎说「ModelAPIError」、native 说「连不上」
 （评审抓的；第一版按类名子串猜，两个都没猜中）。全文和地址只进服务端日志。
-上面五处都改走它（审批插件经 `ai_assist.explain_failure`，lazy import：AI 插件是可选的）。
+上面五处都改走它（审批插件经 `ai_assist.explain_failure`，#511 起直接用公共层，不再 lazy import AI 插件）。
 
 ⚠️ **没做目标地址校验**（issue 的第二条建议）：自建模型网关在内网是合理部署，一刀切挡私网会把它们全挡掉；要做得是可配置的白名单，
 单独做。现在剩下的是**盲**探测：状态码那句话（401 / 404 / 400 / 其他）和耗时仍然能区分「端口开着、是个 HTTP 服务」，

@@ -406,8 +406,7 @@ error:
     ai_fill_empty_image: 模型什么都没返回 —— 材料是图片，当前的模型可能看不了图，换一个支持图片的模型（如 VL 系列）再试
     ai_fill_failed: 'AI 没能填单，表单没有改动。原因：{reason}'
     ai_fill_file_too_large: 文件太大（最大 10 MB）
-    ai_no_plugin: 没有安装 AI 助手插件
-    ai_no_provider: 没有可用的模型供应商，先在「AI 助手 → 模型」里配一个
+    ai_no_provider: 管理员还没有配置模型，暂时用不了 AI 功能
     ai_model_timeout: 模型太久没有返回
     ai_design_failed: 'AI 没能生成可用的流程定义，你的设计没有改动。原因：{reason}'
     attachment_not_yours: 只能添加你自己上传的附件
@@ -784,8 +783,9 @@ workflow:
   ai_review:
     dispatch_failed: 预审任务没能派发出去（任务队列不可用），可以稍后重试
     bad_output: 模型返回的内容不是约定的格式，这次预审作废
+    # 已不再产生（#511 起预审不经过 AI 插件），老的预审记录里还存着这个 key，别删
     no_ai_plugin: 没有安装 AI 助手插件，无法预审
-    no_provider: 没有可用的模型供应商，先在「AI 助手 → 模型」里配一个
+    no_provider: 管理员还没有配置模型，无法预审
     not_for_initiator: 预审结果只给审批人看
     retry_not_allowed: 只有失败或超时的预审可以重试
     model_timeout: 模型太久没有返回，这次预审作废

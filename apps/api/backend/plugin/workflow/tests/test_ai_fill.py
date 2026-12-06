@@ -24,6 +24,8 @@ from sqlalchemy import text
 from starlette.testclient import TestClient
 
 from backend.common.exception import errors
+from backend.common.i18n import i18n
+from backend.core.conf import settings
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.plugin.workflow.service import ai_fill_service
 from backend.plugin.workflow.tests.conftest import ok
@@ -210,6 +212,18 @@ def test_filling_writes_nothing_but_an_audit_row(client: TestClient, login: Any,
     rows = _calls()
     assert len(rows) == before + 1
     assert rows[-1]['status'] == 'done' and rows[-1]['model'] == 'fake-vl' and rows[-1]['prompt_tokens'] == 300
+
+
+def test_no_model_configured_says_so_instead_of_hiding(
+    client: TestClient, login: Any, flow: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#511：模型改从 `LLM_*` 配置取。没配时要回一句说得清的错（硬纪律 9），不是 500、也不能带出缺了哪几个配置项"""
+    for key in ('LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL'):
+        monkeypatch.setattr(settings, key, '')
+    res = _fill(client, login('sunqiang'), flow, words='见客户')
+    assert res.status_code == 400, res.text
+    assert res.json()['msg'] == i18n.locales['zh-CN']['error']['workflow']['ai_no_provider'], res.text
+    assert 'LLM_' not in res.text
 
 
 def test_a_gateway_error_is_shown_and_recorded(client: TestClient, login: Any, flow: str, model: Any) -> None:

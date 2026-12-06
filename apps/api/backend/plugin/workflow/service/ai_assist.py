@@ -10,32 +10,32 @@ from typing import TYPE_CHECKING, Any
 
 from backend.common.exception import errors
 from backend.common.i18n import t
+from backend.common.llm.client import user_facing_error
+from backend.common.llm.config import LlmNotConfiguredError, configured_client
+from backend.common.log import log
 from backend.plugin.workflow.model import WfAiAssist
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
-async def build_client(db: AsyncSession) -> Any:
-    """取默认模型供应商的客户端。单独一个函数：测试里替换掉它，不打真模型"""
+async def build_client(db: AsyncSession) -> Any:  # ruff: ignore[unused-async] —— 调用方和测试替身都按 async 用
+    """按 `LLM_*` 配置取模型客户端（#511：不再经过 AI 插件的「模型供应商」）。单独一个函数：测试里替换掉它，不打真模型。
+
+    `db` 现在用不到。保留它是因为测试的替身靠它核对「等模型时会话里没开着事务」（`test_ai_fill.py` 的 `_Model`），
+    去掉这个参数那道守卫就悄悄没了
+    """
     try:
-        from backend.plugin.ai.crud.crud_provider import ai_provider_dao
-        from backend.plugin.ai.service.provider_service import ai_provider_service
-    except ImportError as e:
-        raise errors.RequestError(msg=t('error.workflow.ai_no_plugin')) from e
-    provider = await ai_provider_dao.get_default(db)
-    if provider is None:
-        raise errors.RequestError(msg=t('error.workflow.ai_no_provider'))
-    return ai_provider_service.build_client(provider)
+        return configured_client()
+    except LlmNotConfiguredError as e:
+        # 缺了哪几项只进日志：这句话会回给每一个点「AI 填单」的普通员工
+        log.warning(f'审批 AI 功能取不到模型：{e}')
+        raise errors.RequestError(msg=t('error.workflow.ai_no_provider')) from e
 
 
 def explain_failure(e: BaseException) -> str:
-    """模型调用失败时给人看的那句话：交给 AI 插件的 `user_facing_error`（不带上游响应体 / 地址，#317）。
+    """模型调用失败时给人看的那句话：交给 `user_facing_error`（不带上游响应体 / 地址，#317）。
     调用方先 `log.exception` 留全文"""
-    try:
-        from backend.plugin.ai.llm.client import user_facing_error
-    except ImportError:
-        return type(e).__name__
     return user_facing_error(e)
 
 
@@ -51,7 +51,7 @@ async def release(db: AsyncSession) -> None:
 
 
 async def complete(client: Any, messages: list[dict[str, Any]]) -> tuple[str, dict[str, int] | None]:
-    """流式接口拼成整段（AI 插件的客户端只有流式这一种）。
+    """流式接口拼成整段（客户端只有流式这一种）。
 
     🔴 开 JSON 模式（服务端约束解码）：不开的话 Qwen3-VL 在采购那个例子上连着两次少一个 `}`，
     把解析器的原话回给它修也没修好；开了之后两个模型都是合法 JSON

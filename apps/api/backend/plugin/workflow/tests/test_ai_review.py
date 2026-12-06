@@ -20,6 +20,7 @@ from starlette.testclient import TestClient
 
 from backend.app.task.celery import celery_app
 from backend.common.i18n import i18n
+from backend.core.conf import settings
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.plugin.workflow.model import WfAiReview
 from backend.plugin.workflow.service import ai_review_service
@@ -338,6 +339,25 @@ def test_failure_reason_is_in_the_viewers_language_and_never_blank(
     assert error_in('en-US') == text['en-US']['model_timeout']
 
 
+def test_no_model_configured_fails_visibly(
+    client: TestClient,
+    token_headers: dict[str, str],
+    login: Login,
+    uid: Uid,
+    sent: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#511：预审改从 `LLM_*` 配置取模型。没配时这一行记失败、说清楚原因，不能停在 pending 上"""
+    for name in ('LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL'):
+        monkeypatch.setattr(settings, name, '')
+    _setup(client, token_headers, uid, 'PYTEST_AI_NOLLM')
+    pk = _start(client, login, 'PYTEST_AI_NOLLM')
+    assert _run(sent[0]) == 'failed'
+    got = _review(client, token_headers, pk)
+    assert got['status'] == 'failed', got
+    assert got['error'] == i18n.locales['zh-CN']['workflow']['ai_review']['no_provider'], got
+
+
 def test_slow_attachments_fail_visibly_instead_of_hanging_in_pending(
     client: TestClient,
     token_headers: dict[str, str],
@@ -375,9 +395,10 @@ def test_every_stored_error_key_exists_in_both_languages() -> None:
         'bad_output',
         'dispatch_failed',
         'model_timeout',
-        'no_ai_plugin',
         'no_provider',
     } <= keys, keys
+    # 代码里已经不再产生、但老记录里还存着的 key（#511 之前没装 AI 插件时存的）：语言包里必须还在
+    keys |= {'no_ai_plugin'}
     for lang in ('zh-CN', 'en-US'):
         missing = keys - set(i18n.locales[lang]['workflow']['ai_review'])
         assert not missing, f'{lang} 缺 {sorted(missing)}'

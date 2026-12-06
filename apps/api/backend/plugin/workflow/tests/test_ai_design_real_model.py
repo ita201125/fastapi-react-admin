@@ -16,7 +16,7 @@ import pytest
 
 from starlette.testclient import TestClient
 
-from backend.plugin.ai.llm.client import OpenAICompatClient
+from backend.common.llm.client import OpenAICompatClient
 from backend.plugin.workflow.engine.flow import index_nodes
 from backend.plugin.workflow.service import ai_design_service
 from backend.plugin.workflow.tests.conftest import ok
