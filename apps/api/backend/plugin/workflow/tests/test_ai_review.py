@@ -20,6 +20,7 @@ from starlette.testclient import TestClient
 
 from backend.app.task.celery import celery_app
 from backend.common.i18n import i18n
+from backend.core.conf import settings
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.plugin.workflow.model import WfAiReview
 from backend.plugin.workflow.service import ai_review_service
@@ -336,6 +337,25 @@ def test_failure_reason_is_in_the_viewers_language_and_never_blank(
     model_reply(TimeoutError())
     _run(sent[1])
     assert error_in('en-US') == text['en-US']['model_timeout']
+
+
+def test_no_model_configured_fails_visibly(
+    client: TestClient,
+    token_headers: dict[str, str],
+    login: Login,
+    uid: Uid,
+    sent: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#511：预审改从 `LLM_*` 配置取模型。没配时这一行记失败、说清楚原因，不能停在 pending 上"""
+    for name in ('LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL'):
+        monkeypatch.setattr(settings, name, '')
+    _setup(client, token_headers, uid, 'PYTEST_AI_NOLLM')
+    pk = _start(client, login, 'PYTEST_AI_NOLLM')
+    assert _run(sent[0]) == 'failed'
+    got = _review(client, token_headers, pk)
+    assert got['status'] == 'failed', got
+    assert got['error'] == i18n.locales['zh-CN']['workflow']['ai_review']['no_provider'], got
 
 
 def test_slow_attachments_fail_visibly_instead_of_hanging_in_pending(
