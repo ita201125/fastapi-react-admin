@@ -85,6 +85,18 @@ If you already switched to the old image and the site is down: bring the new ver
 
 All commands are in [Deployment](/en/getting-started/deployment/).
 
+## Upgrading to 1.3.0+
+
+**The approval workflow's AI features read their model from `.env`.** AI pre-review, form filling and one-sentence definition generation used the default model under "AI assistant → Model credentials". From 1.3.0 they read three settings instead (an OpenAI-compatible endpoint with `/v1` in the URL):
+
+```bash
+LLM_BASE_URL='https://api.deepseek.com/v1'
+LLM_API_KEY='<API key>'
+LLM_MODEL='deepseek-chat'
+```
+
+Put them in `.env.server` (for a fork's dev environment, `apps/api/backend/.env`); api and the workers mount the same file. Until they are set these features say "No model is configured yet"; nothing else is affected. Values from "Model credentials" are not copied over automatically, so copy them by hand.
+
 ## Upgrading to 1.1.1+
 
 This applies to image deployments and forks alike, and to jumps across versions (for example 1.1.0 straight to 1.1.2).

@@ -16,9 +16,10 @@
   漏 `max_retries` 是网关抖一下就报错 —— 三种看起来都像「网关挂了」
 - **没配全抛 `LlmNotConfiguredError`，调用方翻成「管理员还没有配置模型」**（硬纪律 9）。缺了哪几项只进日志：
   那句话会回给每一个点「AI 填单」的普通员工
+- 超时 1–600、重试 0–5，越界也当没配好（同原来的供应商表单）：超时 0 时每次当场超时，看起来像网关挂了
 - 字段必须在 `conf.py` 里声明（不能只写 `plugin.toml`），否则容器环境变量覆盖不了
 
-**实测证据**（2026-12-06，PostgreSQL 私有测试库）：`tests/test_llm_config.py` 9 条 +
+**实测证据**（2026-12-06，PostgreSQL 私有测试库）：`tests/test_llm_config.py` 13 条（含超时 / 重试次数越界）+
 `test_ai_fill.py::test_no_model_configured_says_so_instead_of_hiding` + `test_ai_review.py::test_no_model_configured_fails_visibly`；
 审批插件 + AI 插件 + i18n 共 390 条过。变异：`configured_client` 漏传 `max_retries` → 第一条红。
 
@@ -34,7 +35,7 @@
 🔴 **顺着异常链（`__cause__` / `__context__`）按类型认**，不看最外层的类名：pydantic-ai 把 openai 的 `APIConnectionError` /
 `APITimeoutError` 包成 `ModelAPIError` 再 `raise … from e`，只看最外层的话同一次断网 pydantic_ai 引擎说「ModelAPIError」、native 说「连不上」
 （评审抓的；第一版按类名子串猜，两个都没猜中）。全文和地址只进服务端日志。
-上面五处都改走它（审批插件经 `ai_assist.explain_failure`，lazy import：AI 插件是可选的）。
+上面五处都改走它（审批插件经 `ai_assist.explain_failure`，#511 起直接用公共层，不再 lazy import AI 插件）。
 
 ⚠️ **没做目标地址校验**（issue 的第二条建议）：自建模型网关在内网是合理部署，一刀切挡私网会把它们全挡掉；要做得是可配置的白名单，
 单独做。现在剩下的是**盲**探测：状态码那句话（401 / 404 / 400 / 其他）和耗时仍然能区分「端口开着、是个 HTTP 服务」，

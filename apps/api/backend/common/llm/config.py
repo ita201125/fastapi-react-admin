@@ -25,6 +25,11 @@ def configured_client() -> OpenAICompatClient:
     if base_url and not base_url.startswith(('http://', 'https://')):
         # 和供应商表单同一条校验：地址不对的失败方式是一串看不懂的 httpx 报错，这里先拦下来说清楚
         missing.append('LLM_BASE_URL（必须以 http:// 或 https:// 开头）')
+    # 范围同原来的供应商表单：超时 0 时每次请求当场超时、还会按重试次数再失败几轮，看起来像网关挂了
+    if not 1 <= settings.LLM_TIMEOUT <= 600:
+        missing.append('LLM_TIMEOUT（1–600 秒）')
+    if not 0 <= settings.LLM_MAX_RETRIES <= 5:
+        missing.append('LLM_MAX_RETRIES（0–5）')
     if missing:
         raise LlmNotConfiguredError(missing)
     return OpenAICompatClient(

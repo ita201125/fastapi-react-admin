@@ -54,3 +54,14 @@ def test_nothing_configured_names_all_three(llm: pytest.MonkeyPatch) -> None:
     with pytest.raises(LlmNotConfiguredError) as caught:
         configured_client()
     assert caught.value.missing == ['LLM_BASE_URL', 'LLM_API_KEY', 'LLM_MODEL']
+
+
+@pytest.mark.parametrize(
+    ('key', 'value'), [('LLM_TIMEOUT', 0), ('LLM_TIMEOUT', 601), ('LLM_MAX_RETRIES', -1), ('LLM_MAX_RETRIES', 6)]
+)
+def test_out_of_range_numbers_are_a_config_error(llm: pytest.MonkeyPatch, key: str, value: int) -> None:
+    """范围同原来的供应商表单。超时 0 不拦的话，每次请求当场超时再按重试次数失败几轮，看起来像网关挂了"""
+    llm.setattr(settings, key, value)
+    with pytest.raises(LlmNotConfiguredError) as caught:
+        configured_client()
+    assert caught.value.missing[0].startswith(key)

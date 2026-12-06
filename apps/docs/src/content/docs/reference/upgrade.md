@@ -85,6 +85,18 @@ TAG=<旧> bash prod.sh up
 
 详细命令见[部署到服务器](/getting-started/deployment/)。
 
+## 升级到 1.3.0 及以后
+
+**审批的 AI 功能改从 `.env` 读模型。** AI 预审、发起时填单、一句话生成流程原来用「AI 助手 → 模型密钥管理」里的默认模型，1.3.0 起改读三项配置（OpenAI 兼容接口，地址带 `/v1`）：
+
+```bash
+LLM_BASE_URL='https://api.deepseek.com/v1'
+LLM_API_KEY='<API Key>'
+LLM_MODEL='deepseek-chat'
+```
+
+写进 `.env.server`（fork 的开发环境写进 `apps/api/backend/.env`），api 和 worker 挂的是同一份文件。没配时这几个功能会提示「管理员还没有配置模型」，其余功能不受影响。原来在「模型密钥管理」里配的值不会自动迁过来，照着抄一份即可。
+
 ## 升级到 1.1.1 及以后
 
 这一段同时适用于镜像部署和 fork。跨版本升级（比如 1.1.0 直接升到 1.1.2）也照这里做。
