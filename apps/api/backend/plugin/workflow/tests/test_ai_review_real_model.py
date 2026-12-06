@@ -21,7 +21,7 @@ from starlette.testclient import TestClient
 
 from backend.app.task.celery import celery_app
 from backend.common.i18n import i18n
-from backend.plugin.ai.llm.client import OpenAICompatClient
+from backend.common.llm.client import OpenAICompatClient
 from backend.plugin.workflow.service import ai_review_service
 from backend.plugin.workflow.tests.conftest import ok
 from backend.plugin.workflow.tests.test_ai_review import (  # ruff: ignore[unused-import] —— _no_push 是 autouse fixture
