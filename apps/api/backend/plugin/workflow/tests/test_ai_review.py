@@ -375,9 +375,10 @@ def test_every_stored_error_key_exists_in_both_languages() -> None:
         'bad_output',
         'dispatch_failed',
         'model_timeout',
-        'no_ai_plugin',
         'no_provider',
     } <= keys, keys
+    # 代码里已经不再产生、但老记录里还存着的 key（#511 之前没装 AI 插件时存的）：语言包里必须还在
+    keys |= {'no_ai_plugin'}
     for lang in ('zh-CN', 'en-US'):
         missing = keys - set(i18n.locales[lang]['workflow']['ai_review'])
         assert not missing, f'{lang} 缺 {sorted(missing)}'
