@@ -5,6 +5,23 @@
 > 内网网关的 `verify_ssl` / `trust_env` 两条约束写在 `client.py` 的模块注释里。下面 #395 / #498 两节讲的是 AI 插件的「模型供应商」，那部分随 #514 删掉。
 > 跨模块纪律在根分册；新增结论写进离代码最近的分册。
 
+
+## 业务调模型走 `LLM_*` 配置，不经过 AI 插件（#511）
+
+`config.py: configured_client()` 按 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`（必填）和
+`LLM_TIMEOUT` / `LLM_VERIFY_SSL` / `LLM_USE_PROXY` / `LLM_MAX_RETRIES`（可选）现建一个客户端，每次现读 `settings`、不缓存。
+审批的预审 / 填单 / 设计器生成都从这里取（`plugin/workflow/service/ai_assist.py: build_client`、`ai_review_service._build_client`）。
+
+- 🔴 **七项都要带进客户端**。漏一个的表现不像漏配置：漏 `verify_ssl` 是「内网证书验不过」，漏 `use_proxy` 是纯超时，
+  漏 `max_retries` 是网关抖一下就报错 —— 三种看起来都像「网关挂了」
+- **没配全抛 `LlmNotConfiguredError`，调用方翻成「管理员还没有配置模型」**（硬纪律 9）。缺了哪几项只进日志：
+  那句话会回给每一个点「AI 填单」的普通员工
+- 字段必须在 `conf.py` 里声明（不能只写 `plugin.toml`），否则容器环境变量覆盖不了
+
+**实测证据**（2026-12-06，PostgreSQL 私有测试库）：`tests/test_llm_config.py` 9 条 +
+`test_ai_fill.py::test_no_model_configured_says_so_instead_of_hiding` + `test_ai_review.py::test_no_model_configured_fails_visibly`；
+审批插件 + AI 插件 + i18n 共 390 条过。变异：`configured_client` 漏传 `max_retries` → 第一条红。
+
 ## 🔴 报错里不带上游响应体和网关地址（#317）
 
 **症状**：`base_url` 只校验协议头，能指向任意内网地址。「测试连接」把非 200 的响应体前 200 字回给调用者 =

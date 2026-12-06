@@ -144,7 +144,7 @@ Celery beat 没起，或者 **任务调度 → 任务管理** 里那条 `workflo
 
 表单审批不用写代码。要给业务表加审批，在 [`handler.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/workflow/handler.py) 里实现 `WorkflowBizHandler`、`register_handler()` 注册，在自己的事务里调 `runtime_service.start_for_biz()` 发起。`on_finished` 在审批事务内同步执行，只该改业务状态。另有 5 个 Webhook 事件（`workflow.instance.started` / `approved` / `rejected` / `withdrawn` / `terminated`）经[开放接口](/features/open-api/)推出，刻意不带表单内容。审批产生的通知和其他通知走同一套路由，见[消息与通知](/features/notifications/)。
 
-插件还有几项可选的 AI 能力：AI 预审、一句话生成流程、发起时从材料里填单、在对话里审批，以及只在或签节点上、按历史数据放闸的 AI 自动同意，见 [AI 助手](/features/ai-assistant/)。
+插件还有几项可选的 AI 能力：AI 预审、一句话生成流程、发起时从材料里填单、在对话里审批，以及只在或签节点上、按历史数据放闸的 AI 自动同意，见 [AI 助手](/features/ai-assistant/)。预审、填单、生成流程用的模型在 `.env` 里配（`LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL`，OpenAI 兼容接口，地址带 `/v1`），不依赖 AI 助手插件。
 
 ## 常见问题
 
