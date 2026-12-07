@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
+import { getDisplayTimeZone } from '@admin/i18n'
 import { useQuery } from '@tanstack/react-query'
 import { createColumnHelper, useTable } from '@tanstack/react-table'
 import { IconAlertTriangle, IconHistory, IconPlayerPlay, IconPlus, IconTrash } from '@tabler/icons-react'
@@ -110,6 +111,11 @@ export function SchedulerManagePage({
    */
   const { data: meta } = useQuery(schedulerMetaQuery())
   const registered = React.useMemo(() => new Set(meta?.tasks ?? []), [meta])
+  /**
+   * 「每天 09:00」是 beat 按**服务端时区**的 09:00。看的人的显示时区不一样时，列头要把时区说出来 ——
+   * 洛杉矶的人会把它读成洛杉矶的 09:00（时区体检 2026-12-07）。一样时不写，免得列头白白变长
+   */
+  const scheduleZone = meta?.timezone && meta.timezone !== getDisplayTimeZone() ? meta.timezone : null
 
   const [formOpen, setFormOpen] = React.useState(false)
   const [editing, setEditing] = React.useState<TaskScheduler | null>(null)
@@ -187,7 +193,7 @@ export function SchedulerManagePage({
       }),
       col.accessor((r) => describeSchedule(r, t, i18n.language), {
         id: 'schedule',
-        header: t('触发策略'),
+        header: scheduleZone ? t('触发策略（服务端时区 {{tz}}）', { tz: scheduleZone }) : t('触发策略'),
         // 说人话而不是显示 crontab 原文：`15 3 * * *` 对多数人不可读，
         // 而这一列的作用就是让人一眼确认「它是不是按我想的时间跑」
         cell: ({ row, getValue }) => (
@@ -250,7 +256,7 @@ export function SchedulerManagePage({
         ),
       }),
     ],
-    [t, i18n.language, toggle, run, registered]
+    [t, i18n.language, toggle, run, registered, scheduleZone]
   )
 
   // 列顺序进 URL（同列显隐）—— 走 onSearchChange 而不是 patch：换列序不该清勾选、也不该跳回第一页

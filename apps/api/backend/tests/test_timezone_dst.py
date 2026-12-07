@@ -15,7 +15,7 @@ UTC 或固定偏移，不中招；MySQL 读回来被补上应用时区，会中�
 应用时区刻意设成有夏令时的 `America/New_York`（默认的 `Asia/Shanghai` 没有夏令时，什么都测不出来）。
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import timezone as fixed_offset
 from zoneinfo import ZoneInfo
 
@@ -117,9 +117,56 @@ def test_a_fixed_offset_equal_to_now_but_from_the_other_season(ny: None) -> None
 )
 def test_mysql_fall_back_second_occurrence_round_trip(ny: None) -> None:
     second = datetime(2026, 11, 1, 6, 30, tzinfo=UTC)  # 01:30 EST，回拨后第二次的 01:30
-    wall = bind(second).replace(tzinfo=None)  # MySQL 存的就是这个墙上时间
+    # MySQL 存的就是这个墙上时间；驱动读回来**不带 fold**（恒为 0）。不写 `fold=0` 的话 Python 会把
+    # `astimezone` 算出的 fold=1 一路带过来，读回值被当成第二次 —— 这条用例就测了一个驱动给不出的值
+    wall = bind(second).replace(tzinfo=None, fold=0)
     back = TimeZone().process_result_value(wall, None)
     assert back == second
+
+
+def test_mysql_read_back_adds_and_compares_by_instant(ny: None) -> None:
+    """🔴 时区体检 2026-12-07：MySQL 读回来原来带的是 ZoneInfo，同一个 ZoneInfo 的值加减、比大小都按**墙上时间**算。
+
+    审批超时是 `task.created_time + timedelta(hours=…)`：跨秋季回拨的「24 小时」实际成了 25 小时。
+    现在读回来定成那一刻的固定偏移（和 PostgreSQL / SQL Server 驱动给的同一种东西），加减按真实时刻
+    """
+    created = datetime(2026, 10, 31, 12, 0, tzinfo=UTC)  # 纽约 08:00 EDT，次日凌晨回拨
+    back = mysql_round_trip(created)
+    assert back == created and back.utcoffset() == timedelta(hours=-4)
+    due = back + timedelta(hours=24)
+    assert due.astimezone(UTC) - created == timedelta(hours=24)
+
+
+@pytest.mark.parametrize(
+    ('zone', 'moment', 'literal'),
+    [
+        ('Asia/Shanghai', datetime(2026, 12, 7, 2, 0, tzinfo=UTC), '+08:00'),
+        ('America/New_York', datetime(2026, 7, 1, 12, 0, tzinfo=UTC), '-04:00'),
+        ('America/New_York', datetime(2026, 12, 1, 12, 0, tzinfo=UTC), '-05:00'),
+        ('Asia/Kolkata', datetime(2026, 12, 7, 2, 0, tzinfo=UTC), '+05:30'),
+    ],
+)
+def test_mysql_session_time_zone_is_the_app_offset_at_connect_time(
+    monkeypatch: pytest.MonkeyPatch, zone: str, moment: datetime, literal: str
+) -> None:
+    """MySQL 建连时 `SET time_zone` 用的偏移：应用时区那一刻的偏移，数字形式（官方镜像没装时区表，时区名会报错）"""
+    from backend.database.db import _utc_offset_literal
+
+    tz = ZoneInfo(zone)
+    monkeypatch.setattr(timezone, 'tz_info', tz)
+    monkeypatch.setattr(timezone, 'now', lambda: moment.astimezone(tz))
+    assert _utc_offset_literal() == literal
+
+
+def test_today_in_is_the_users_calendar_day_not_the_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """🔴 时区体检 2026-12-07：AI 帮填拿服务端的今天推「明天」—— 上海周二 09:00 时洛杉矶还是周一下午"""
+    moment = datetime(2026, 12, 8, 1, 0, tzinfo=UTC)  # 上海 12-08 09:00 · 洛杉矶 12-07 17:00
+    shanghai = ZoneInfo('Asia/Shanghai')
+    monkeypatch.setattr(timezone, 'tz_info', shanghai)
+    monkeypatch.setattr(timezone, 'now', lambda: moment.astimezone(shanghai))
+    assert timezone.today_in('America/Los_Angeles') == date(2026, 12, 7)
+    assert timezone.today_in(None) == date(2026, 12, 8)
+    assert timezone.today_in('Not/AZone') == date(2026, 12, 8)  # 认不出的回落服务端时区，不抛
 
 
 def _chain_row(created: datetime) -> dict:

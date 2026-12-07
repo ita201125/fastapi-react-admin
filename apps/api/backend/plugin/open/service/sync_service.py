@@ -7,9 +7,10 @@
 - 🔴 软删的行也要返回（`deleted: true`），否则对方永远不知道哪条没了 —— 和平时 `deleted = 0` 正好相反，
   所以这里**直接写 select、不走 DAO**（DAO 的查询都带着 `deleted = 0`）
 - 游标比较不能写行值比较 `(t, id) > (:t, :id)`：SQL Server 不支持。展开成 `t > :t OR (t = :t AND id > :id)`
-- 🔴 SQL Server 的 `datetimeoffset(7)` 精确到 100ns，Python `datetime` 只到微秒：库里生成的时间（种子的 `GETDATE()`）
-  读出来被截掉一截，游标里的 `t` 比真值小一点点，`t > :t` 对**同一行**永远成立 —— 同一页、同一个 `next_cursor`
-  无限返回，对方的同步循环永远停不下来。所以 SQL Server 上先 `CAST(... AS DATETIMEOFFSET(6))`，
+- 🔴 SQL Server 的 `datetimeoffset(7)` 精确到 100ns，Python `datetime` 只到微秒：库里生成的时间
+  （种子的 `SYSDATETIMEOFFSET()`）读出来被截掉一截，游标里的 `t` 比真值小一点点，`t > :t` 对**同一行**永远成立 ——
+  同一页、同一个 `next_cursor` 无限返回，对方的同步循环永远停不下来。
+  所以 SQL Server 上先 `CAST(... AS DATETIMEOFFSET(6))`，
   取值、比较、排序用的是同一个微秒精度的值
 
 - 🔴 `updated_since` 要往回多看 `OPEN_SYNC_LOOKBACK_SECONDS`（#396）：

@@ -328,6 +328,8 @@ class Settings(BaseSettings):
     TRUSTED_PROXIES: list[str] = []
 
     # 时间配置
+    # ⚠️ MySQL 上有数据之后别改：DATETIME 不存偏移，读回来按这个值解释，改了所有历史时间整体平移（database 分册）。
+    # PostgreSQL / SQL Server 存的是带偏移的时刻，改了只影响以后的 cron 和「今天」怎么算
     DATETIME_TIMEZONE: str = 'Asia/Shanghai'
     DATETIME_FORMAT: str = '%Y-%m-%d %H:%M:%S'
 

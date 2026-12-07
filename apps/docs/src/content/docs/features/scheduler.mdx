@@ -111,7 +111,7 @@ cron 按 `DATETIME_TIMEZONE`（默认 `Asia/Shanghai`）的**墙上时间**算�
 | `CELERY_BROKER_REDIS_DATABASE` | `1` | broker 用的 Redis 库号，和别的项目共用 Redis 时换掉 |
 | `CELERY_TASK_TIME_LIMIT` | `1800` | 单个任务最长跑多少秒 |
 | `CELERY_TASK_MAX_RETRIES` | `5` | 失败重试次数 |
-| `DATETIME_TIMEZONE` | `Asia/Shanghai` | cron 按这个时区的本地时间算 |
+| `DATETIME_TIMEZONE` | `Asia/Shanghai` | cron 按这个时区的本地时间算。用 MySQL 时有数据之后别改：MySQL 的时间列不存时区，改了历史时间会整体平移 |
 
 ## 自定义任务
 

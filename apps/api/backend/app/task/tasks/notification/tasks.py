@@ -40,7 +40,9 @@ async def send_daily_greeting() -> str:
     async with async_db_session() as db:
         await notification_service.broadcast(
             db=db,
-            title=f'每日问候 · {today.strftime("%m月%d日")}',
+            # 标题不写日期：广播是同一条，日期只能是服务端的今天 —— 洛杉矶的人前一天傍晚收到的却写着「明天」。
+            # 每个人看到的发送时间本来就按自己的显示时区印（时区体检 2026-12-07）
+            title='每日问候',
             content=greeting,
             category=NotificationCategory.SYSTEM,
             kind='system.greeting',

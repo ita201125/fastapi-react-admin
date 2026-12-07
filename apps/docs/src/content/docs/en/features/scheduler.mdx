@@ -111,7 +111,7 @@ Scheduled jobs have nothing on the Config page; each job is configured in the UI
 | `CELERY_BROKER_REDIS_DATABASE` | `1` | Redis database for the broker; change it when sharing Redis with other projects |
 | `CELERY_TASK_TIME_LIMIT` | `1800` | Maximum seconds a task may run |
 | `CELERY_TASK_MAX_RETRIES` | `5` | Retries after failure |
-| `DATETIME_TIMEZONE` | `Asia/Shanghai` | Cron is evaluated in this time zone's local time |
+| `DATETIME_TIMEZONE` | `Asia/Shanghai` | Cron is evaluated in this time zone's local time. On MySQL, don't change it once there is data: MySQL's time columns store no zone, so every existing time would shift |
 
 ## Adding your own job
 

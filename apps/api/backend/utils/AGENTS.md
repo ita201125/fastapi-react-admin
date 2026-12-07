@@ -204,3 +204,14 @@ xlsx 走 `excel_ops.xlsx_text`，⚠️ 那里**反着**用 `data_only=True`：�
 | 登录日志 / 操作日志的城市列显示 `None`（首次解析之后 24 小时） | 缓存写的是 `f'{country}\|{region}\|{city}'`，`None` 存成字符串 `'None'`，读回来原样当值 | 写空串、读回来空串当 `None`；遗留的 `'None'` 读的时候一并认 | `test_ip_location_offline.py`：`city=None` 的解析结果，第二次命中缓存修之前是 `'None'` |
 
 ⚠️ 换了 pyrate_limiter 版本要重新核对：`_put_item_with_ttl()` 靠替换原脚本最后那行 `return -1` 打补丁，找不到就在 import 时 assert 失败（不会静默退回无 TTL 的版本）。
+
+## 🔴 按「用户的日历」算日期用 `timezone.today_in(tz)`，不用 `timezone.now().date()`（时区体检 2026-12-07）
+
+**症状**：显示时区和服务端不同的人，AI 帮填把「明天请假」填成后天 —— 洛杉矶周一下午，上海已经是周二。
+**根因**：`timezone.now().date()` 是**服务端**时区的今天（进程级单例，见 [`apps/api` 分册](../../AGENTS.md)「时区」），
+AI 帮填拿它生成「今天起两周」的星期对照表，模型照表推「明天 / 下周一」。
+**修法**：`timezone.today_in(request.user.timezone)`，时区名为空或认不出时回落服务端时区。
+按服务端时区跑的东西（cron、每日问候的发送时刻、短信日上限）照旧按服务端算，但界面要说出是哪个时区；
+每日问候是同一条广播，标题里的日期只能是服务端的今天，所以干脆不写日期。
+**实测证据**：`plugin/workflow/tests/test_ai_fill.py::test_today_is_the_fillers_own_date_not_the_servers`（-11 / +14 两个时区，任何时刻至少一个和上海不同天）；
+撤回修复红在 `Pacific/Pago_Pago: '2026-12-07' == '2026-12-06'`。单测 `tests/test_timezone_dst.py::test_today_in_is_the_users_calendar_day_not_the_servers`。
