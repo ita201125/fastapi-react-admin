@@ -368,9 +368,11 @@ async def run_review(session_factory: Callable[[], Any], review_id: int) -> str:
         field_ids = {f['id'] for f in form_schema.get('fields') or []}
 
         started = time.perf_counter()
-        reviewer = get_reviewer()
+        reviewer: Reviewer | None = None
         audit: list[dict[str, Any]] = []
         try:
+            # 在 try 里建：审核端的构造失败（比如外部引擎地址没配）也要当场记 failed，不能停在 pending
+            reviewer = get_reviewer()
             try:
                 attachments, audit = await asyncio.wait_for(
                     _read_attachments(db, form_schema, form_data), timeout=ATTACHMENT_TIMEOUT_SECONDS
@@ -394,7 +396,7 @@ async def run_review(session_factory: Callable[[], Any], review_id: int) -> str:
                     review_id,
                     status='failed',
                     error=_error_of(e),
-                    model=reviewer.model,
+                    model=_reviewer_name(reviewer),
                     duration_ms=int((time.perf_counter() - started) * 1000),
                     attachments=json.dumps(audit, ensure_ascii=False) if audit else None,
                 )
@@ -410,13 +412,28 @@ async def run_review(session_factory: Callable[[], Any], review_id: int) -> str:
                 status='done',
                 verdict=out.verdict,
                 reasons=json.dumps([r.model_dump() for r in out.reasons], ensure_ascii=False),
-                model=reviewer.model,
+                model=_reviewer_name(reviewer),
                 duration_ms=int((time.perf_counter() - started) * 1000),
-                prompt_tokens=outcome.prompt_tokens,
-                completion_tokens=outcome.completion_tokens,
+                prompt_tokens=_token_count(outcome.prompt_tokens),
+                completion_tokens=_token_count(outcome.completion_tokens),
                 attachments=json.dumps(audit, ensure_ascii=False) if audit else None,
             )
         return out.verdict
+
+
+def _reviewer_name(reviewer: Reviewer | None) -> str | None:
+    """审核端报的名字，截到 `wf_ai_review.model` 的列宽。
+
+    🔴 不截的话超长的名字（`LLM_MODEL` 来自 .env、没有长度校验；外部引擎的名字更不受控）写库失败，
+    异常就出在「记结论 / 记失败」那个事务里，没人接得住 —— 这一行停在 pending 直到 10 分钟超时
+    """
+    name = getattr(reviewer, 'model', None)
+    return str(name)[:128] if name else None
+
+
+def _token_count(value: Any) -> int | None:
+    """token 数也是审核端给的，不是非负整数就不记（同上：写库失败 = 卡在 pending）"""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 async def _no_tx(db: AsyncSession) -> None:

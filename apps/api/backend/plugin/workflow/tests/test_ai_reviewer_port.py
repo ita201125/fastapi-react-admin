@@ -180,3 +180,79 @@ def test_a_reviewer_that_fails_is_recorded_with_its_name_and_reason(
     )
     got = _review(client, token_headers, pk)
     assert got['error'] == i18n.locales['zh-CN']['workflow']['ai_review']['model_timeout'], got
+
+
+def test_an_overlong_name_and_odd_token_counts_still_get_written(
+    client: TestClient, token_headers: dict[str, str], login: Login, uid: Uid, sent: list[int], engine: Any, data: Any
+) -> None:
+    """🔴 审核端报的名字 / token 数原样写库的话，超长或类型不对就在写结论的事务里炸掉，这一行停在 pending"""
+    _define(client, token_headers, 'PYTEST_PORT_LONG', _flow(uid))
+    pk = _start(client, login, 'PYTEST_PORT_LONG')
+    fake = engine(ReviewOutcome(verdict='attention', prompt_tokens='12', completion_tokens=-1))  # type: ignore[arg-type]
+    fake._name = 'x' * 200
+    data(0, 0)
+    assert _after(sent[-1]) == 'attention'
+    row = _row(pk)
+    assert row['status'] == 'done' and row['model'] == 'x' * 128, row
+    assert (row['prompt_tokens'], row['completion_tokens']) == (None, None), row
+
+
+def test_a_reviewer_that_cannot_even_be_built_fails_on_the_spot(
+    client: TestClient,
+    token_headers: dict[str, str],
+    login: Login,
+    uid: Uid,
+    sent: list[int],
+    data: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """外部审核端在构造时就发现没配好：当场记 failed，不能停在 pending 等 10 分钟"""
+    _define(client, token_headers, 'PYTEST_PORT_BUILD', _flow(uid))
+    pk = _start(client, login, 'PYTEST_PORT_BUILD')
+
+    def broken() -> Any:
+        raise RuntimeError('审核引擎地址没配')
+
+    monkeypatch.setattr(ai_review_service, 'get_reviewer', broken)
+    data(0, 0)
+    assert _after(sent[-1]) == 'failed'
+    row = _row(pk)
+    assert (row['status'], row['model'], row['error']) == ('failed', None, '审核引擎地址没配'), row
+
+
+def test_the_connection_is_released_while_the_reviewer_works(
+    client: TestClient,
+    token_headers: dict[str, str],
+    login: Login,
+    uid: Uid,
+    sent: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """🔴 等审核端时会话里不能开着事务：预审最多等 240 秒，开着就一直占一个连接（池子 30 个）"""
+    _define(client, token_headers, 'PYTEST_PORT_CONN', _flow(uid))
+    _start(client, login, 'PYTEST_PORT_CONN')
+    sessions: list[Any] = []
+    states: list[bool] = []
+
+    class _Watching(_Engine):
+        async def review(self, material: ReviewMaterial) -> ReviewOutcome:
+            states.append(sessions[-1].in_transaction())
+            return await super().review(material)
+
+    monkeypatch.setattr(ai_review_service, 'get_reviewer', lambda: _Watching(ReviewOutcome(verdict='attention')))
+
+    async def go() -> str:
+        db_engine = create_database_async_engine(get_database_url(unittest=True))
+        factory = create_database_async_session(db_engine)
+
+        def tracking() -> Any:
+            sessions.append(factory())
+            return sessions[-1]
+
+        try:
+            return await ai_review_service.run_review(tracking, sent[-1])
+        finally:
+            await db_engine.dispose()
+
+    assert asyncio.run(go()) == 'attention'
+    assert states == [False], '等审核端时会话里还开着事务'
