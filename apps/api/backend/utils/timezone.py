@@ -1,6 +1,6 @@
 import zoneinfo
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Final
 
 from backend.core.conf import settings
@@ -78,6 +78,23 @@ class TimeZone:
         :return:
         """
         return t.isoformat()
+
+    def today_in(self, tz_name: str | None) -> date:
+        """
+        某个时区里「今天」是哪天 —— 给要按**用户**的日历算日期的地方用（AI 帮填里的「明天 / 下周一」）。
+
+        🔴 不能用 `self.now().date()`：那是**服务端**时区的今天。服务端在上海、用户在洛杉矶时，
+        洛杉矶周一下午上海已经是周二，「明天」就被算成了周三（时区体检 2026-12-07）。
+        名字为空或 zoneinfo 不认识时回落服务端时区（`sys_user.timezone` 写入时校验过，回落只是兜底）。
+
+        :param tz_name: IANA 时区标识，通常是 `request.user.timezone`
+        :return:
+        """
+        try:
+            zone = zoneinfo.ZoneInfo(tz_name) if tz_name else self.tz_info
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError):
+            zone = self.tz_info
+        return self.now().astimezone(zone).date()
 
     @staticmethod
     def to_utc(t: datetime | int) -> datetime:

@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { formatDateTime } from '@admin/i18n'
+import { formatDateTime, getDisplayTimeZone } from '@admin/i18n'
 import { Input } from '@admin/ui/components/input'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -231,8 +231,15 @@ export function CronBuilder({
 
       {upcoming.length > 0 && (
         <div className="flex flex-col gap-1 rounded-md bg-muted/40 p-2" data-testid="cron-next-runs">
-          <span className="text-xs text-muted-foreground">
-            {t('接下来 5 次（服务端时区 {{tz}}）', { tz: timeZone })}
+          {/* 🔴 下面每一行按**显示时区**印（formatDateTime），表达式却按服务端时区解释。两个时区不同时，
+              原来那句「服务端时区 X」配上显示时区的钟点 —— 同一个框里自相矛盾（时区体检 2026-12-07） */}
+          <span className="text-xs text-muted-foreground" data-testid="cron-next-runs-zone">
+            {timeZone === getDisplayTimeZone()
+              ? t('接下来 5 次（服务端时区 {{tz}}）', { tz: timeZone })
+              : t('接下来 5 次（按你的显示时区 {{display}}；表达式按服务端时区 {{tz}} 执行）', {
+                  display: getDisplayTimeZone(),
+                  tz: timeZone,
+                })}
           </span>
           {upcoming.map((d, i) => (
             <span key={i} className="font-mono text-xs tabular-nums">{formatDateTime(d)}</span>

@@ -302,6 +302,39 @@ test.describe("任务参数", () => {
   })
 })
 
+test.describe("显示时区和服务端时区不同", () => {
+  test("cron 预览和列表都说清楚：钟点按谁的时区、表达式按谁的时区", async ({ authedPage: page, api }) => {
+    /**
+     * 🔴 时区体检 2026-12-07：预览标题原来写「服务端时区 X」，下面五行却按**显示时区**印 ——
+     * 洛杉矶的人看到「服务端时区 Asia/Shanghai」配着洛杉矶的钟点，同一个框里自相矛盾。
+     * 列表的「每天 08:00」也没说是谁的 08:00。
+     */
+    const meta = (await api.get("/api/v1/tasks/schedulers/meta")) as { timezone: string }
+    const display = meta.timezone === "America/Los_Angeles" ? "Asia/Tokyo" : "America/Los_Angeles"
+    await page.route("**/api/v1/sys/users/me", async (route) => {
+      const response = await route.fetch()
+      const body = await response.json()
+      await route.fulfill({ response, json: { ...body, data: { ...body.data, timezone: display } } })
+    })
+
+    await page.goto("/scheduler/manage")
+    await expect(page.getByRole("columnheader", { name: new RegExp(`触发策略（服务端时区 ${meta.timezone}）`) })).toBeVisible()
+
+    await page.getByTestId("add-scheduler").click()
+    await page.getByTestId("cron-preset-0_8______").click()
+    const zone = page.getByTestId("cron-next-runs-zone")
+    await expect(zone).toContainText(display)
+    await expect(zone).toContainText(meta.timezone)
+
+    // 下面五行按显示时区印：服务端的 08:00 换到另一个时区，钟点不会还是 08:00（两个时区差的不是整天）
+    const first = await page.getByTestId("cron-next-runs").locator("span.font-mono").first().textContent()
+    expect(first).toMatch(/\d{2}:\d{2}:\d{2}$/)
+    expect(first).not.toMatch(/ 08:00:00$/)
+
+    await page.getByRole("button", { name: "取消" }).click()
+  })
+})
+
 test.describe("执行记录筛选", () => {
   // 浏览器时区和个人显示时区特意分开，接口边界固定按 UTC 解释。
   test.use({ timezoneId: "Asia/Tokyo" })

@@ -23,6 +23,7 @@ from backend.common.log import log
 from backend.common.model import MappedBase
 from backend.common.observability.prometheus.sqlalchemy import observe_sqlalchemy_pool_connections
 from backend.core.conf import settings
+from backend.utils.timezone import timezone
 
 
 def get_database_url(*, unittest: bool = False, with_database: bool = True) -> URL:
@@ -118,6 +119,38 @@ def register_mssql_datetimeoffset(engine: AsyncEngine) -> None:
     event.listen(engine.sync_engine, 'connect', _on_connect)
 
 
+def _utc_offset_literal() -> str:
+    """应用时区**此刻**的偏移，写成 MySQL `SET time_zone` 认的 `+08:00` 形式"""
+    minutes = int((timezone.now().utcoffset() or datetime.timedelta(0)).total_seconds()) // 60
+    sign = '+' if minutes >= 0 else '-'
+    hours, mins = divmod(abs(minutes), 60)
+    return f'{sign}{hours:02d}:{mins:02d}'
+
+
+def register_mysql_session_time_zone(engine: AsyncEngine) -> None:
+    """MySQL 新连接建好时把会话时区设成应用时区（`DATETIME_TIMEZONE`）的当前偏移。
+
+    🔴 MySQL 的 `DATETIME` 不存偏移，`TimeZone` 读回来一律按应用时区解释墙上时间。数据库**自己**生成的时间
+    （种子 SQL 里的 `now()`、迁移里的 `current_timestamp`）却是按 MySQL 会话时区给的 —— 官方镜像默认 UTC。
+    两边不一致，种子行的 `created_time` 读回来早 8 小时（时区体检 2026-12-07 实测：`now()` 存进 UTC 墙上时间、
+    按 Asia/Shanghai 读回来差 -8.0 小时）。设成同一个偏移之后，数据库生成的时间和应用写的时间口径一致。
+
+    用数字偏移不用时区名：时区名要求 MySQL 装了时区表（官方镜像默认没装，`SET time_zone='Asia/Shanghai'` 直接报错）。
+    ⚠️ 有夏令时的 `DATETIME_TIMEZONE`：偏移是建连那一刻的，切换之后旧连接最多再用到 `pool_recycle`（1 小时）。
+    """
+    if engine.dialect.name != 'mysql':
+        return
+
+    def _on_connect(dbapi_connection: Any, _record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute(f"SET time_zone = '{_utc_offset_literal()}'")
+        finally:
+            cursor.close()
+
+    event.listen(engine.sync_engine, 'connect', _on_connect)
+
+
 def create_database_async_engine(url: str | URL) -> AsyncEngine:
     """
     创建数据库异步引擎
@@ -143,6 +176,7 @@ def create_database_async_engine(url: str | URL) -> AsyncEngine:
         log.error(f'数据库连接失败 {e}')
         sys.exit()
     register_mssql_datetimeoffset(engine)
+    register_mysql_session_time_zone(engine)
     return engine
 
 

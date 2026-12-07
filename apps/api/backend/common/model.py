@@ -1,4 +1,5 @@
 from datetime import datetime
+from datetime import timezone as dt_timezone
 from typing import Annotated
 
 from sqlalchemy import BigInteger, DateTime, String, Text, TypeDecorator, Unicode
@@ -155,7 +156,13 @@ class TimeZone(TypeDecorator[datetime]):
 
     def process_result_value(self, value: datetime | None, dialect) -> datetime | None:  # ruff:ignore[missing-type-function-argument]
         if value is not None and value.tzinfo is None:
+            # 只有不存偏移的 MySQL 走这里：墙上时间按应用时区解释，再**定成那一刻的固定偏移**。
+            # 🔴 不能直接留着 ZoneInfo：同一个 ZoneInfo 的两个 datetime 相加减、比大小都按**墙上时间**算，不看偏移，
+            # 跨夏令时差一小时（`created_time + timedelta(hours=24)` 的审批超时实际是 23 / 25 小时）。
+            # PostgreSQL / SQL Server 的驱动读回来本来就是固定偏移，这样三个方言的读回值是同一种东西
+            # （时区体检 2026-12-07）
             value = value.replace(tzinfo=timezone.tz_info)
+            value = value.astimezone(dt_timezone(value.utcoffset()))
         return value
 
 

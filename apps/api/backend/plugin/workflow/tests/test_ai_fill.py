@@ -15,8 +15,10 @@
 import asyncio
 import json
 
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -149,6 +151,30 @@ def test_only_fields_the_initiator_can_fill_reach_the_model(
     skipped = {s['field_id']: s['reason'] for s in data['skipped']}
     assert set(skipped) == {'f_days', 'f_who', 'f_files'}, skipped
     assert data['values'] == {'f_reason': '去上海见客户'}
+
+
+def test_today_is_the_fillers_own_date_not_the_servers(client: TestClient, login: Any, flow: str, model: Any) -> None:
+    """🔴 时区体检 2026-12-07：给模型的「今天」原来是服务端时区的日期。
+
+    服务端在上海、填单人在洛杉矶时，洛杉矶周一下午上海已经是周二 —— 说「明天请假」被填成周三，
+    人不细看就照这个日期提交了。改成按填单人的显示时区（`sys_user.timezone`）算。
+
+    两个时区一前一后（-11 / +14），任何时刻至少有一个和上海不是同一天，所以退回服务端日期总有一个红。
+    """
+    headers = login('sunqiang')
+    server_today = datetime.now(ZoneInfo(settings.DATETIME_TIMEZONE)).date()
+    differed = False
+    try:
+        for zone in ('Pacific/Pago_Pago', 'Pacific/Kiritimati'):
+            ok(client.put('/sys/users/me/timezone', headers=headers, json={'timezone': zone}))
+            fake = model({'values': {}})
+            ok(_fill(client, headers, flow, words='明天请假'))
+            want = datetime.now(ZoneInfo(zone)).date()
+            assert json.loads(_user_text(fake))['today'] == want.isoformat(), zone
+            differed |= want != server_today
+    finally:
+        client.put('/sys/users/me/timezone', headers=headers, json={'timezone': settings.DATETIME_TIMEZONE})
+    assert differed, '两个时区都和服务端同一天，这条测试没测到东西'
 
 
 def test_each_value_is_checked_like_a_submission(client: TestClient, login: Any, flow: str, model: Any) -> None:

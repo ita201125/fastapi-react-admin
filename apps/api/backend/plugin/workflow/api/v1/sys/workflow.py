@@ -200,7 +200,8 @@ async def ai_fill_start(
         form_schema=json.loads(v.form_json),
         root=json.loads(v.model_json)['root'],
         user_id=request.user.id,
-        today=timezone.now().date().isoformat(),
+        # 按填单人的显示时区算「今天」，不是服务端的今天（见 `timezone.today_in`）
+        today=timezone.today_in(getattr(request.user, 'timezone', None)).isoformat(),
         text=text,
         file=upload,
     )
