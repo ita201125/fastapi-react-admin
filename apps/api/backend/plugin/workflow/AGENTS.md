@@ -266,7 +266,7 @@ socket 推送（`notification_new` / `workflow_todo_changed`）和「踢投递 w
 ## AI 预审（#111 第 2 条，`service/ai_review_service.py`）
 
 提交 / 重新提交 → 审批事务里只插一行 `wf_ai_review(pending)` → 提交后 `send_task('workflow.ai_review')` →
-Celery 里调 AI 插件的默认供应商、写结果。配置是流程模型里的 `aiReview: {enabled, points}`，跟着版本发布。
+Celery 里交给审核端（默认调一次 `LLM_*` 配置的模型；🔴 端口与「结论落库前再过白名单」见[运行时子分册](service/AGENTS.md)，#512）、写结果。配置是流程模型里的 `aiReview: {enabled, points}`，跟着版本发布。
 
 - 🔴 **模型调用不进审批事务**：事务里只插行（回滚就一起没了，不留孤儿）；派发在 `ctx.effects` 里（提交之后，
   否则 worker 可能先跑、读不到这一行）。派发失败**当场**标 `failed`；`pending` 超过 10 分钟按 `timeout` 下发 ——

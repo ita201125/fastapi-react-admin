@@ -41,3 +41,17 @@
 **修法**：`_returned_total` 先按「办理人就是发起人」缩小到这个人自己发起的几张，再对快照里的开始节点 id。评审跟进改成按「版本 × 节点」`GROUP BY` 计数、每个版本只取一份快照（快照 = 发起时那个版本的 `model_json`）：这个计数不封顶，原来逐行把整份快照拉回 Python，「发起人确认」多的流程一个人手上几千条就是几千份大文本。⚠️ 「改派之后两边口径对不上」评审时怀疑过、实测不成立：开始节点上的待办能力信封里没有改派 / 转交（改派接口 409），它只可能在发起人手上。
 **实测证据**（2026-11-21，PostgreSQL 私有库）：`test_dashboard_feeds.py::test_returned_total_skips_initiator_confirm_nodes`
 旧代码红在 `assert 1 == 0`；修后 `test_dashboard_feeds.py` 13 条、整个审批插件 174 passed / 14 skipped。
+
+## 🔴 预审的审核端是端口，结论落库前再过一遍白名单（#512）
+
+「怎么审」收进 `ai_reviewer.py: Reviewer`（默认 `ai_review_service.LlmReviewer`，调一次 `LLM_*` 配置的模型），
+其余都留在 `run_review`：读材料（含附件）、限时（`MODEL_TIMEOUT_SECONDS` 套在 `reviewer.review` 外面）、校验结论、落库、
+自动同意、按人裁字段，都不随审核端变。换成外部审核引擎（#517）只改 `get_reviewer()`。
+
+🔴 **审核端给的结论落库前过 `accept_outcome` 白名单再校验一遍，不管是谁给的。** LLM 审核端自己 `parse_output` 过，再过一次幂等；
+换成外部引擎时这就是唯一的闸。变异「直接信审核端」时，`verdict='approve'` 这种不认识的值**被拿去自动同意了**（`pass:approved`）——
+白名单挡的不只是「存进库的格式」，还是自动同意前面那道闸。审核端的名字（`Reviewer.model`）失败时也记，进审计。
+等审核端之前先还连接（`_no_tx`）：原来预审占着一个连接等模型最多 240 秒。
+
+**实测证据**（2026-12-07，PG 私有库）：`tests/test_ai_reviewer_port.py` 7 条（假审核端走通预审 → 自动同意 · 四种不合格结论 ·
+不存在的字段降级 · 抛异常带名字）；变异「跳过 `accept_outcome`」→ 5 条红。审批插件 185 passed / 14 skipped。
