@@ -38,6 +38,7 @@ from backend.common.llm.config import LlmNotConfiguredError, configured_client
 from backend.common.log import log
 from backend.plugin.workflow.enums import PERM_MONITOR, PERM_REASSIGN, PERM_TERMINATE, InstanceStatus
 from backend.plugin.workflow.model import WfActionRecord, WfAiReview, WfDefinition, WfInstance
+from backend.plugin.workflow.service.ai_reviewer import ReviewMaterial, ReviewOutcome, Reviewer
 from backend.utils.timezone import timezone
 
 if TYPE_CHECKING:
@@ -219,11 +220,28 @@ def parse_output(text: str, field_ids: set[str]) -> _Output:
         out = _Output.model_validate_json(raw)
     except ValidationError as e:
         raise _ReviewError(f'{_KEY_PREFIX}bad_output') from e
+    return _drop_unknown_fields(out, field_ids)
+
+
+def _drop_unknown_fields(out: _Output, field_ids: set[str]) -> _Output:
     for r in out.reasons:
         # 模型编了一个不存在的字段 ID：降级成整体意见，而不是让它指向一个没有的字段
         if r.field_id is not None and r.field_id not in field_ids:
             r.field_id = None
     return out
+
+
+def accept_outcome(outcome: ReviewOutcome, field_ids: set[str]) -> _Output:
+    """审核端给的结论，落库前按白名单再校验一遍（#512）。不合格抛 `_ReviewError(bad_output)`。
+
+    🔴 不管审核端是谁都要过这一道：LLM 审核端自己已经 `parse_output` 过，再过一次是幂等的；
+    换成外部引擎（#517）时它就是唯一的闸 —— 外部引擎的输出和模型输出一样不受信任
+    """
+    try:
+        out = _Output.model_validate({'verdict': outcome.verdict, 'reasons': outcome.reasons})
+    except ValidationError as e:
+        raise _ReviewError(f'{_KEY_PREFIX}bad_output') from e
+    return _drop_unknown_fields(out, field_ids)
 
 
 async def _read_attachments(
@@ -287,7 +305,7 @@ async def _read_attachments(
     return for_model, audit
 
 
-async def _build_client(db: AsyncSession) -> Any:  # ruff: ignore[unused-async] —— 调用方和测试替身都按 async 用
+async def _build_client(db: AsyncSession | None) -> Any:  # ruff: ignore[unused-async] —— 调用方和测试替身都按 async 用
     """按 `LLM_*` 配置取模型客户端（#511）。单独一个函数：测试里替换掉它，不打真模型。
 
     没配置时存的是 `no_provider` 这个 key。`no_ai_plugin` 已经不会再产生，但语言包里留着：老的预审记录里存的就是它
@@ -309,6 +327,32 @@ async def _complete(client: Any, messages: list[dict[str, str]]) -> tuple[str, d
     return ''.join(parts), usage
 
 
+class LlmReviewer:
+    """默认的审核端：调一次 LLM（#512 之前 `run_review` 里内联的那一段，行为不变）"""
+
+    def __init__(self) -> None:
+        self.model: str | None = None
+
+    async def review(self, material: ReviewMaterial) -> ReviewOutcome:
+        client = await _build_client(None)
+        self.model = getattr(client, 'model', None)
+        messages = build_messages(material.form_schema, material.form_data, material.points, material.attachments)
+        text, usage = await _complete(client, messages)
+        field_ids = {f['id'] for f in material.form_schema.get('fields') or []}
+        out = parse_output(text, field_ids)
+        return ReviewOutcome(
+            verdict=out.verdict,
+            reasons=[r.model_dump() for r in out.reasons],
+            prompt_tokens=(usage or {}).get('prompt_tokens'),
+            completion_tokens=(usage or {}).get('completion_tokens'),
+        )
+
+
+def get_reviewer() -> Reviewer:
+    """这次预审由谁来审。换成外部审核引擎（#517）只改这里；每次预审新建一个"""
+    return LlmReviewer()
+
+
 async def run_review(session_factory: Callable[[], Any], review_id: int) -> str:
     """Celery 任务的本体。返回一个给任务日志看的短状态"""
     async with session_factory() as db:
@@ -324,22 +368,25 @@ async def run_review(session_factory: Callable[[], Any], review_id: int) -> str:
         field_ids = {f['id'] for f in form_schema.get('fields') or []}
 
         started = time.perf_counter()
-        client = None
+        reviewer: Reviewer | None = None
         audit: list[dict[str, Any]] = []
         try:
+            # 在 try 里建：审核端的构造失败（比如外部引擎地址没配）也要当场记 failed，不能停在 pending
+            reviewer = get_reviewer()
             try:
                 attachments, audit = await asyncio.wait_for(
                     _read_attachments(db, form_schema, form_data), timeout=ATTACHMENT_TIMEOUT_SECONDS
                 )
             except TimeoutError as e:
                 raise _ReviewError(f'{_KEY_PREFIX}attachment_timeout') from e
-            client = await _build_client(db)
-            # 比任务外层的 `with_timeout(300)` 早：外层一超时整个协程被取消，这一行就停在 pending 上
-            text, usage = await asyncio.wait_for(
-                _complete(client, build_messages(form_schema, form_data, cfg.get('points') or '', attachments)),
-                timeout=MODEL_TIMEOUT_SECONDS,
+            material = ReviewMaterial(
+                form_schema=form_schema, form_data=form_data, points=cfg.get('points') or '', attachments=attachments
             )
-            out = parse_output(text, field_ids)
+            # 等审核端之前把连接还回池：读材料时会话已经 autobegin，不收掉的话事务和连接一直开到模型回来（最多 240 秒）
+            await _no_tx(db)
+            # 比任务外层的 `with_timeout(300)` 早：外层一超时整个协程被取消，这一行就停在 pending 上
+            outcome = await asyncio.wait_for(reviewer.review(material), timeout=MODEL_TIMEOUT_SECONDS)
+            out = accept_outcome(outcome, field_ids)
         except Exception as e:
             log.warning(f'AI 预审失败（review={review_id}）：{e!s}')
             await _no_tx(db)
@@ -349,13 +396,13 @@ async def run_review(session_factory: Callable[[], Any], review_id: int) -> str:
                     review_id,
                     status='failed',
                     error=_error_of(e),
-                    model=getattr(client, 'model', None),
+                    model=_reviewer_name(reviewer),
                     duration_ms=int((time.perf_counter() - started) * 1000),
                     attachments=json.dumps(audit, ensure_ascii=False) if audit else None,
                 )
             return 'failed'
 
-        # 🔴 前面读 review / 实例 / 供应商时会话已经 autobegin 了，不收掉直接 begin() 会报
+        # 🔴 前面读 review / 实例时会话已经 autobegin 了，不收掉直接 begin() 会报
         # 「A transaction is already begun」—— 结论永远写不回去，这一行停在 pending 直到超时
         await _no_tx(db)
         async with db.begin():
@@ -365,13 +412,28 @@ async def run_review(session_factory: Callable[[], Any], review_id: int) -> str:
                 status='done',
                 verdict=out.verdict,
                 reasons=json.dumps([r.model_dump() for r in out.reasons], ensure_ascii=False),
-                model=client.model,
+                model=_reviewer_name(reviewer),
                 duration_ms=int((time.perf_counter() - started) * 1000),
-                prompt_tokens=(usage or {}).get('prompt_tokens'),
-                completion_tokens=(usage or {}).get('completion_tokens'),
+                prompt_tokens=_token_count(outcome.prompt_tokens),
+                completion_tokens=_token_count(outcome.completion_tokens),
                 attachments=json.dumps(audit, ensure_ascii=False) if audit else None,
             )
         return out.verdict
+
+
+def _reviewer_name(reviewer: Reviewer | None) -> str | None:
+    """审核端报的名字，截到 `wf_ai_review.model` 的列宽。
+
+    🔴 不截的话超长的名字（`LLM_MODEL` 来自 .env、没有长度校验；外部引擎的名字更不受控）写库失败，
+    异常就出在「记结论 / 记失败」那个事务里，没人接得住 —— 这一行停在 pending 直到 10 分钟超时
+    """
+    name = getattr(reviewer, 'model', None)
+    return str(name)[:128] if name else None
+
+
+def _token_count(value: Any) -> int | None:
+    """token 数也是审核端给的，不是非负整数就不记（同上：写库失败 = 卡在 pending）"""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 async def _no_tx(db: AsyncSession) -> None:
