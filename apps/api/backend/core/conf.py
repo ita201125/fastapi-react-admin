@@ -145,6 +145,8 @@ class Settings(BaseSettings):
         # 登录页的公告（#190，通知公告插件）：本来就不需要登录，放进来是为了浏览器里留着一个**过期**的 token 时
         # 登录页照样拉得到 —— 不放的话带着坏 token 的请求先被 JWT 中间件 401，公告区一直显示「加载失败」
         f'{FASTAPI_API_V1_PATH}/sys/notices/public',
+        # 登录页问「配没配企业账号登录」（#528），同通行密钥那条
+        f'{FASTAPI_API_V1_PATH}/oauth2/oidc/enabled',
         # ⚠️ **不要**把 `/auth/logout` 加进来。曾经加过，为的是让「access token 已过期
         # 时点登出」不被中间件 401 挡住 —— 但代价是 `request.user` 在这条路由上变成
         # 未认证，`opera_log_middleware` 的 `request.user.username` 走 AttributeError
@@ -492,6 +494,8 @@ class Settings(BaseSettings):
         # authorize 的 query 里是一次性绑定 ticket（= OAuth2 state，#227），和回调的 code 一样不进日志
         f'{FASTAPI_API_V1_PATH}/oauth2/github/authorize',
         f'{FASTAPI_API_V1_PATH}/oauth2/google/authorize',
+        f'{FASTAPI_API_V1_PATH}/oauth2/oidc/callback',
+        f'{FASTAPI_API_V1_PATH}/oauth2/oidc/authorize',
     ]
     OPERA_LOG_REDACT_KEYS: list[str] = [
         'password',
@@ -663,6 +667,21 @@ class Settings(BaseSettings):
     # 自动建出来的用户挂哪个角色（`sys_role.code`）。开了自动注册就必须配，找不到 / 已停用就拒绝登录 ——
     # 原来是「第一个启用的角色」，查询没有 ORDER BY，拿到哪个取决于物理行序
     OAUTH2_AUTO_REGISTER_ROLE: str = ''
+
+    # 通用 OIDC 登录（#528）：对接客户自己的 IdP，本系统只做登录方。**issuer 没配 = 关闭**（登录页不出按钮、接口 404）。
+    # 新加的键都带默认值：已有部署的 .env 不用动（1.0 兼容约定）
+    OAUTH2_OIDC_ISSUER: str = ''  # 发现文档的 issuer，原样对比（末尾的 / 也算），不对就拒绝
+    OAUTH2_OIDC_CLIENT_ID: str = ''
+    OAUTH2_OIDC_CLIENT_SECRET: str = ''
+    OAUTH2_OIDC_REDIRECT_URI: str = ''  # in plugin.toml
+    # 🔴 scope 要按对方的 IdP 配：有的只认自定义 scope，请求 `profile` / `email` 直接 `invalid_scope`
+    # （比如只认 `openid userinfo`）。`openid` 必须在里面，不在会自动补上
+    OAUTH2_OIDC_SCOPES: list[str] = ['openid', 'profile', 'email']
+    OAUTH2_OIDC_DISPLAY_NAME: str = ''  # 登录页按钮上的名字，空 = 「企业账号」
+    OAUTH2_OIDC_USERNAME_CLAIM: str = 'preferred_username'  # 自动建号时的用户名取哪个 claim
+    OAUTH2_OIDC_NICKNAME_CLAIM: str = 'name'
+    # 拿到 id_token 之后要不要再调用户信息接口（昵称 / 邮箱多半在那里）。对方 IdP 不给调时关掉，只用 id_token 里的
+    OAUTH2_OIDC_FETCH_USERINFO: bool = True
 
     ##################################################
     # [ Plugin ] workflow

@@ -29,6 +29,7 @@ authorize 时没有登录态可以核对（顶层跳转带不了 Bearer 头）�
 import json
 import uuid
 
+from collections.abc import Awaitable, Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import Request, Response
@@ -174,11 +175,19 @@ def _with_query(url: str, **params: str) -> str:
 
 
 async def authorize_redirect(
-    request: Request, client: OAuth20Base, redirect_uri: str, ticket: str | None
+    request: Request,
+    client: OAuth20Base,
+    redirect_uri: str,
+    ticket: str | None,
+    extra_params: Callable[[str], Awaitable[dict[str, str]]] | None = None,
 ) -> RedirectResponse:
-    """authorize 入口：定 state → 下发 cookie → 302 到第三方授权页"""
+    """authorize 入口：定 state → 下发 cookie → 302 到第三方授权页
+
+    `extra_params(state)`：按这次的 state 多带的参数（OIDC 的 nonce / PKCE，#528）
+    """
     state = await resolve_authorize_state(ticket)
-    provider_url = await client.get_authorization_url(redirect_uri=redirect_uri, state=state)
+    extra = await extra_params(state) if extra_params else {}
+    provider_url = await client.get_authorization_url(redirect_uri=redirect_uri, state=state, **extra)
     redirect = RedirectResponse(url=provider_url)
     set_state_cookie(redirect, request, state)
     return redirect
