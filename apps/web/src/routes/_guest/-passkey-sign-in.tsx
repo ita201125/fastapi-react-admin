@@ -14,8 +14,9 @@ import { Button } from "@admin/ui/components/button"
  * - 🔴 「开没开」那个查询**失败**时照样显示按钮：藏起来就是把服务端错误伪装成「没有这个功能」（硬纪律 9），
  *   点了按钮会走到真实的报错
  * - 查询还在路上时先不显示，免得按钮闪一下又没了
+ * - `bare`：上面已经有企业账号登录那条「或者」了（#528），不再画第二条
  */
-export function PasskeySignIn({ onDone }: { onDone: () => Promise<void> }) {
+export function PasskeySignIn({ onDone, bare = false }: { onDone: () => Promise<void>; bare?: boolean }) {
   const { t } = useTranslation()
   const qc = useQueryClient()
   const enabled = useQuery(passkeyEnabledQuery)
@@ -38,12 +39,14 @@ export function PasskeySignIn({ onDone }: { onDone: () => Promise<void> }) {
   }
 
   return (
-    <div className="mt-6 flex flex-col gap-3" data-testid="passkey-signin">
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="h-px flex-1 bg-border" />
-        {t("或者")}
-        <span className="h-px flex-1 bg-border" />
-      </div>
+    <div className={bare ? "mt-3 flex flex-col gap-3" : "mt-6 flex flex-col gap-3"} data-testid="passkey-signin">
+      {!bare && (
+        <div className="flex items-center gap-3 text-xs text-muted-foreground">
+          <span className="h-px flex-1 bg-border" />
+          {t("或者")}
+          <span className="h-px flex-1 bg-border" />
+        </div>
+      )}
       <Button
         type="button"
         variant="outline"

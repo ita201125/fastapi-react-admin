@@ -23,6 +23,7 @@ import { SettingsShell, type SettingsPanel } from '../_shared/settings-shell'
 
 import { endSession } from '../../api-client/client'
 import { ApiError } from '../../api-client/errors'
+import { oidcEnabledQuery } from '../../auth/oidc'
 import { meQuery, type CurrentUser } from '../../auth/queries'
 import { PageHeader } from '../../shell/page-header'
 import { StatusBadge, StatusPill } from '../_shared/status'
@@ -1141,7 +1142,8 @@ function FirstPasswordBlock({ verified }: { verified: boolean }) {
 
   const mismatch = confirm.length > 0 && newPwd !== confirm
   const ready = newPwd.length > 0 && confirm.length > 0 && !mismatch
-  const bound = SOCIAL_SOURCES.filter(({ source }) => social.data?.includes(source))
+  const sources = useSocialSources()
+  const bound = sources(social.data ?? []).filter(({ source }) => social.data?.includes(source))
 
   async function reauth(source: SocialSource) {
     setState(IDLE)
@@ -1254,6 +1256,19 @@ function FirstPasswordBlock({ verified }: { verified: boolean }) {
 /* ────────────────────────── 社交账号绑定 ────────────────────────── */
 
 /**
+ * 第三方账号的显示名 + 这一行要不要出现。企业账号（OIDC，#528）用服务端配的名字；
+ * 服务端没配它时不出这一行 —— 除非已经绑过（要能解绑）
+ */
+function useSocialSources() {
+  const { t } = useTranslation()
+  const oidc = useQuery(oidcEnabledQuery)
+  return (bound: readonly string[]) =>
+    SOCIAL_SOURCES.filter(({ source }) => source !== 'OIDC' || oidc.data?.enabled || bound.includes(source)).map(
+      (item) => (item.source === 'OIDC' ? { ...item, label: oidc.data?.display_name || t('企业账号') } : item),
+    )
+}
+
+/**
  * 第三方账号绑定（oauth2 插件）。
  *
  * 放在「安全」而不是「资料」：绑定第三方等于多开了一条登录入口，
@@ -1273,6 +1288,7 @@ function SocialBlock() {
   const [busy, setBusy] = React.useState<SocialSource | null>(null)
   const getUrl = useSocialBindingUrl()
   const unbind = useUnbindSocial()
+  const sources = useSocialSources()
 
   async function bind(source: SocialSource) {
     setState(IDLE)
@@ -1330,7 +1346,7 @@ function SocialBlock() {
           </p>
         ) : (
           <div className="flex flex-col divide-y divide-border/60">
-            {SOCIAL_SOURCES.map(({ source, label }) => {
+            {sources(bound).map(({ source, label }) => {
               const on = bound.includes(source)
               const working = busy === source
               return (
