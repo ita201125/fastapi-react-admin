@@ -7,6 +7,7 @@ from backend.common.exception import errors
 from backend.common.i18n import t
 from backend.common.security.data_scope import bypass_data_scope
 from backend.core.conf import settings
+from backend.plugin.oauth2 import oidc
 from backend.plugin.oauth2.crud.crud_user_social import user_social_dao
 from backend.plugin.oauth2.enums import UserSocialAuthType, UserSocialType
 from backend.plugin.oauth2.schema.user_social import CreateUserSocialParam
@@ -84,6 +85,8 @@ class UserSocialService:
                 return settings.OAUTH2_GITHUB_REDIRECT_URI
             case UserSocialType.google:
                 return settings.OAUTH2_GOOGLE_REDIRECT_URI
+            case UserSocialType.oidc if oidc.enabled():
+                return settings.OAUTH2_OIDC_REDIRECT_URI
             case _:
                 raise errors.ForbiddenError(msg=t('error.oauth2.binding_unsupported', source=source))
 

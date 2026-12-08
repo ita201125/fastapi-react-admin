@@ -71,6 +71,21 @@ async def _register_stranger(
     return await user_dao.get_by_username(db, picked)
 
 
+def _profile(user: dict[str, Any], social: UserSocialType) -> tuple[Any, ...]:
+    """各家用户信息 → (sid, username, nickname, email, avatar)"""
+    match social:
+        case UserSocialType.github:
+            return user.get('id'), user.get('login'), user.get('name'), user.get('email'), user.get('avatar_url')
+        case UserSocialType.google:
+            return user.get('id'), user.get('name'), user.get('given_name'), user.get('email'), user.get('picture')
+        case UserSocialType.oidc:
+            # 回调里已经拼好了（`oidc.to_user`）：uuid = `issuer#sub`，换了 IdP 不会撞上另一家的同号用户（#528）
+            keys = ('uuid', 'username', 'nickname', 'email', 'avatar_url')
+            return tuple(user.get(k) for k in keys)
+        case _:
+            raise errors.ForbiddenError(msg=t('error.oauth2.social_login_unsupported', social=social))
+
+
 class OAuth2Service:
     """OAuth2 认证服务类"""
 
@@ -210,24 +225,7 @@ class OAuth2Service:
         :return:
         """
 
-        sid = user.get('uuid')
-        username = user.get('username')
-        nickname = user.get('nickname')
-        email = user.get('email')
-        avatar = user.get('avatar_url')
-
-        match social:
-            case UserSocialType.github:
-                sid = user.get('id')
-                username = user.get('login')
-                nickname = user.get('name')
-            case UserSocialType.google:
-                sid = user.get('id')
-                username = user.get('name')
-                nickname = user.get('given_name')
-                avatar = user.get('picture')
-            case _:
-                raise errors.ForbiddenError(msg=t('error.oauth2.social_login_unsupported', social=social))
+        sid, username, nickname, email, avatar = _profile(user, social)
 
         if not state:
             raise errors.ForbiddenError(msg=t('error.oauth2.state_missing'))
