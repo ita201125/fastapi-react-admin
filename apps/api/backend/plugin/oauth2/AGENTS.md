@@ -198,3 +198,23 @@ oauth2 全部 49 条 + 会话撤销 / 用户快照 / i18n 共 64 条绿。
 去掉 `check_binding` 那一句 → 第二次登录没有被拦、一路走到了锁定检查（测试打桩的哨兵）。⚠️ 第二条的唯一约束报错本身**没在测试里看到**：
 `create` 只 `add` 不 `flush`（会话 `autoflush=False`），撞约束要到提交时才发生，而测试在锁定检查那一步就停了 —— 「会 500」是读约束定义推的。
 两条都只测了 service，回调路由那一层（302 带 `?error=`）靠上面那条已有的守卫。
+
+## 企业账号登录（通用 OIDC，#528）：只做登录方，`oidc.py` 管协议、其余走上面那套
+
+授权跳转 / state 绑浏览器 / 回调失败 302 回前端 / 关联本地用户（陌生账号默认不建号、只认验证过的邮箱）全部复用，
+`oidc.py` 只多管四件事。配法和已知限制见同目录 `README.md`「企业账号登录」。
+
+- 🔴 **sid 存 `issuer#sub`，不是 `sub`**：`sub` 只在一个 IdP 里唯一（常见的就是对方的用户 ID，比如 `"10001"`）。只存 `sub` 时换一家 IdP，
+  对方的 10001 号直接登进这边绑过 10001 的人
+- 🔴 **id_token 只收非对称签名**（HS256 的密钥是 client_secret，在我们自己的 .env 里）；`iss` / `aud` / `azp` / `exp` / `nonce` 全校验；
+  用户信息接口的 `sub` 必须和 id_token 一致。nonce = HMAC(state)，state 已绑浏览器、只能用一次，nonce 不用另存
+- **PKCE、令牌端点的认证方式都从发现文档读**：声明了 S256 才发 `code_challenge`（有的 IdP 没声明）。发现文档的 `issuer` 和配置不一字不差就拒绝
+- ⚠️ **不认识的 `kid` 重拉 JWKS 最多 30 秒一次**：伪造的 kid 不能让我们一直去打对方。代价是对方换钥匙后 30 秒内刚拉过一次的进程要等到下一次
+- ⚠️ 校验失败的细节只进日志（`OIDC 登录失败：…`），界面上只说「企业账号登录失败」—— 排查对接问题先看后端日志
+
+**实测证据**：`tests/test_oidc.py` 21 条（假 IdP 现签 id_token，路由走 TestClient 真请求）。变异各自红：去掉 issuer 比对 · nonce · 用户信息 sub 比对 ·
+只收非对称签名 · azp（要「单个 aud + 别人的 azp」那条，多 aud 那条被前一道先拦住，单去掉 azp 不红）· sid 不带 issuer · PKCE。
+真 IdP（2026-12-08，`ghcr.io/navikt/mock-oauth2-server:2.1.10`，交互登录表单，它声明了 S256）：authorize 带 nonce + PKCE 跳过去 → 表单登录 → 回调换 token、验 id_token、
+调用户信息 → 没开自动建号时 302 回落地页带「还没有绑定」；开了（角色 STAFF）时建出用户（用户名取 `preferred_username`、昵称取 `name`）、无密码，refresh cookie 换得到会话，
+第二次登录认回同一个人。⚠️ 走的是 curl 模拟浏览器跳转（ego CLI 那天连不上），**登录页按钮和落地页没在真浏览器里点过**；客户的真 IdP 还没跑（要对方登记客户端）。
+⚠️ WSL 里 `localhost` 连不上本机端口：后端和浏览器要看到同一个 issuer，测试时给后端设了 `HTTP_PROXY` 指到改 Host 的转发
