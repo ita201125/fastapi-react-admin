@@ -3974,6 +3974,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/oauth2/oidc/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 登录页问：配没配企业账号登录 */
+        get: operations["oidc_enabled_api_v1_oauth2_oidc_enabled_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth2/oidc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取企业账号（OIDC）登录链接 */
+        get: operations["get_oidc_url_api_v1_oauth2_oidc_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth2/oidc/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 跳转到 IdP（下发 state cookie） */
+        get: operations["oidc_authorize_api_v1_oauth2_oidc_authorize_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth2/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 企业账号（OIDC）授权回调 */
+        get: operations["oidc_callback_api_v1_oauth2_oidc_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/open/v1/users": {
         parameters: {
             query?: never;
@@ -10522,6 +10590,13 @@ export interface components {
          * @enum {string}
          */
         NotificationChannel: "inapp" | "email" | "sms" | "bot";
+        /** OidcEnabled */
+        OidcEnabled: {
+            /** Enabled */
+            enabled: boolean;
+            /** Display Name */
+            display_name: string;
+        };
         /** OpenDeptOut */
         OpenDeptOut: {
             /**
@@ -12719,6 +12794,22 @@ export interface components {
              */
             msg: string;
             data: components["schemas"]["MfaSetupInfo"];
+        };
+        /** ResponseSchemaModel[OidcEnabled] */
+        ResponseSchemaModel_OidcEnabled_: {
+            /**
+             * Code
+             * @description 返回状态码
+             * @default 200
+             */
+            code: number;
+            /**
+             * Msg
+             * @description 返回信息
+             * @default 请求成功
+             */
+            msg: string;
+            data: components["schemas"]["OidcEnabled"];
         };
         /** ResponseSchemaModel[PageData[GetAiMcpClientDetail]] */
         ResponseSchemaModel_PageData_GetAiMcpClientDetail__: {
@@ -15519,7 +15610,7 @@ export interface components {
          * @description 用户社交类型
          * @enum {string}
          */
-        UserSocialType: "Github" | "Google";
+        UserSocialType: "Github" | "Google" | "OIDC";
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -24902,6 +24993,111 @@ export interface operations {
                 code_verifier?: string | null;
                 /** @description Error code if authorization failed */
                 error?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    oidc_enabled_api_v1_oauth2_oidc_enabled_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_OidcEnabled_"];
+                };
+            };
+        };
+    };
+    get_oidc_url_api_v1_oauth2_oidc_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_str_"];
+                };
+            };
+        };
+    };
+    oidc_authorize_api_v1_oauth2_oidc_authorize_get: {
+        parameters: {
+            query?: {
+                ticket?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    oidc_callback_api_v1_oauth2_oidc_callback_get: {
+        parameters: {
+            query: {
+                state: string;
+                code?: string | null;
+                error?: string | null;
+                error_description?: string | null;
             };
             header?: never;
             path?: never;
