@@ -44,6 +44,7 @@ LEEWAY_SECONDS = 60  # 两边时钟差
 DISCOVERY_TTL_SECONDS = 3600
 JWKS_REFETCH_MIN_INTERVAL = 30  # 不认识的 kid 最多 30 秒重拉一次：伪造的 kid 不能让我们一直去打对方的 JWKS
 HTTP_TIMEOUT = 10
+SID_MAX_LENGTH = 256  # sys_user_social.sid 的列宽
 
 
 def enabled() -> bool:
@@ -251,15 +252,21 @@ def to_user(claims: dict[str, Any], info: dict[str, Any]) -> tuple[dict[str, Any
     """拼成 `oauth2_service._profile` 认的形状，外加邮箱验没验证过。用户信息接口的优先（更全），id_token 兜底"""
     merged = {**claims, **info}
 
-    def text(name: str) -> str | None:
-        value = merged.get(name)
+    def text(source: dict[str, Any], name: str) -> str | None:
+        value = source.get(name)
         return value.strip() or None if isinstance(value, str) else None
 
+    sid = f'{settings.OAUTH2_OIDC_ISSUER}#{claims["sub"]}'
+    if len(sid) > SID_MAX_LENGTH:
+        raise fail(f'issuer#sub 有 {len(sid)} 个字符，超过 sys_user_social.sid 的 {SID_MAX_LENGTH}')
+    # 🔴 邮箱和「验证过没有」必须出自同一处：合并之后取，用户信息接口给了另一个邮箱、没带 email_verified 时，
+    # 会拿 id_token 里那个 true 去担保一个没验证过的地址（按邮箱关联已有用户就是看这个，#227）
+    email_source = info if text(info, 'email') else claims
     user = {
-        'uuid': f'{settings.OAUTH2_OIDC_ISSUER}#{claims["sub"]}',
-        'username': text(settings.OAUTH2_OIDC_USERNAME_CLAIM),
-        'nickname': text(settings.OAUTH2_OIDC_NICKNAME_CLAIM),
-        'email': text('email'),
-        'avatar_url': text('picture'),
+        'uuid': sid,
+        'username': text(merged, settings.OAUTH2_OIDC_USERNAME_CLAIM),
+        'nickname': text(merged, settings.OAUTH2_OIDC_NICKNAME_CLAIM),
+        'email': text(email_source, 'email'),
+        'avatar_url': text(merged, 'picture'),
     }
-    return user, merged.get('email_verified') is True
+    return user, email_source.get('email_verified') is True

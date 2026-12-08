@@ -5,6 +5,8 @@
 （`fastapi_oauth20` 的回调依赖从 **query** 里读 verifier，那等于把它交给浏览器，不用它）。
 """
 
+import httpx
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from fastapi_oauth20.errors import OAuth20RequestError
 from pydantic import BaseModel
@@ -57,9 +59,13 @@ async def get_oidc_url() -> ResponseSchemaModel[str]:
 
 @router.get('/authorize', summary='跳转到 IdP（下发 state cookie）', dependencies=[Depends(_require_enabled)])
 async def oidc_authorize(request: Request, ticket: str | None = None) -> RedirectResponse:
-    return await authorize_redirect(
-        request, await oidc.client(), settings.OAUTH2_OIDC_REDIRECT_URI, ticket, extra_params=oidc.authorize_params
-    )
+    # 顶层跳转：IdP 连不上 / 发现文档不对时抛出去，浏览器就停在 API 域名的一页 JSON 上。带着原因回登录页
+    try:
+        return await authorize_redirect(
+            request, await oidc.client(), settings.OAUTH2_OIDC_REDIRECT_URI, ticket, extra_params=oidc.authorize_params
+        )
+    except errors.BaseExceptionError as exc:
+        return RedirectResponse(url=login_redirect_url(error=exc.msg or ''))
 
 
 @router.get(
@@ -69,7 +75,9 @@ async def oidc_authorize(request: Request, ticket: str | None = None) -> Redirec
     dependencies=[
         Depends(_require_enabled),
         Depends(require_state_cookie),
-        Depends(RateLimiter(Rate(5, Duration.MINUTE))),
+        # 按 IP 限：企业账号的人往往共用一个出口 IP，照 GitHub 那条的 5 次 / 分钟，早上一起登录就是一片 429。
+        # 回调本来就要先过 state cookie（得先打 authorize），这道限流只挡刷换 token 的
+        Depends(RateLimiter(Rate(120, Duration.MINUTE))),
     ],
 )
 async def oidc_callback(  # ruff:ignore[missing-return-type-undocumented-public-function]
@@ -96,6 +104,11 @@ async def oidc_callback(  # ruff:ignore[missing-return-type-undocumented-public-
             )
         except OAuth20RequestError as e:
             raise oidc.fail(f'换 token 失败：{e.msg}') from e
+        except httpx.HTTPError as e:
+            # 连不上 / 超时：`get_access_token` 里 `client.post` 自己抛的，不在库的错误转换里，不接就是一页 500
+            raise oidc.fail(f'换 token 时连不上 IdP：{e!r}') from e
+        if not isinstance(token, dict):
+            raise oidc.fail('令牌端点返回的不是 JSON 对象')
         id_token = token.get('id_token')
         if not isinstance(id_token, str):
             raise oidc.fail('令牌端点没有返回 id_token（scope 里有 openid 吗）')

@@ -212,9 +212,18 @@ oauth2 全部 49 条 + 会话撤销 / 用户快照 / i18n 共 64 条绿。
 - ⚠️ **不认识的 `kid` 重拉 JWKS 最多 30 秒一次**：伪造的 kid 不能让我们一直去打对方。代价是对方换钥匙后 30 秒内刚拉过一次的进程要等到下一次
 - ⚠️ 校验失败的细节只进日志（`OIDC 登录失败：…`），界面上只说「企业账号登录失败」—— 排查对接问题先看后端日志
 
-**实测证据**：`tests/test_oidc.py` 21 条（假 IdP 现签 id_token，路由走 TestClient 真请求）。变异各自红：去掉 issuer 比对 · nonce · 用户信息 sub 比对 ·
+**实测证据**：`tests/test_oidc.py` 25 条（假 IdP 现签 id_token，路由走 TestClient 真请求）。变异各自红：去掉 issuer 比对 · nonce · 用户信息 sub 比对 ·
 只收非对称签名 · azp（要「单个 aud + 别人的 azp」那条，多 aud 那条被前一道先拦住，单去掉 azp 不红）· sid 不带 issuer · PKCE。
 真 IdP（2026-12-08，`ghcr.io/navikt/mock-oauth2-server:2.1.10`，交互登录表单，它声明了 S256）：authorize 带 nonce + PKCE 跳过去 → 表单登录 → 回调换 token、验 id_token、
 调用户信息 → 没开自动建号时 302 回落地页带「还没有绑定」；开了（角色 STAFF）时建出用户（用户名取 `preferred_username`、昵称取 `name`）、无密码，refresh cookie 换得到会话，
 第二次登录认回同一个人。⚠️ 走的是 curl 模拟浏览器跳转（ego CLI 那天连不上），**登录页按钮和落地页没在真浏览器里点过**；客户的真 IdP 还没跑（要对方登记客户端）。
 ⚠️ WSL 里 `localhost` 连不上本机端口：后端和浏览器要看到同一个 issuer，测试时给后端设了 `HTTP_PROXY` 指到改 Host 的转发
+
+### 评审跟进（PR #529），每条一个测试，都在旧代码上红过
+
+- 🔴 **邮箱和 `email_verified` 必须出自同一处**：原来合并 id_token + 用户信息再取，用户信息给了另一个邮箱、没带 `email_verified` 时，
+  id_token 的 `true` 担保了一个没验证过的地址 —— 按邮箱关联已有用户（#227）就看它
+- **IdP 挂了也要回登录页**：authorize 读发现文档失败、换 token 时连不上（`client.post` 抛的 `httpx.HTTPError` 不在 `fastapi_oauth20` 的错误转换里）
+  原来都是 API 域名上的一页 JSON / 500
+- 回调限流从 5 次 / 分钟（照抄 GitHub）放到 120：企业的人共用出口 IP，早上一起登录就是一片 429
+- `issuer#sub` 超过 `sid` 列宽（256）当场拒绝，不等到提交时撞库

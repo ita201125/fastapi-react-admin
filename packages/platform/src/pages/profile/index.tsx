@@ -1263,7 +1263,10 @@ function useSocialSources() {
   const { t } = useTranslation()
   const oidc = useQuery(oidcEnabledQuery)
   return (bound: readonly string[]) =>
-    SOCIAL_SOURCES.filter(({ source }) => source !== 'OIDC' || oidc.data?.enabled || bound.includes(source)).map(
+    SOCIAL_SOURCES.filter(
+      // 查询失败也显示（硬纪律 9）：点了绑定会走到真实的报错，而不是让这一行凭空消失
+      ({ source }) => source !== 'OIDC' || oidc.isError || oidc.data?.enabled || bound.includes(source),
+    ).map(
       (item) => (item.source === 'OIDC' ? { ...item, label: oidc.data?.display_name || t('企业账号') } : item),
     )
 }

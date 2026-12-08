@@ -14,6 +14,7 @@ from http.cookies import SimpleCookie
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import jwt
 import pytest
 
@@ -129,7 +130,10 @@ def _callback(client: TestClient, state: str) -> Any:
 # ─── 没配置 = 关闭 ────────────────────────────────────────────────────────────
 
 
-def test_not_configured_means_no_button_and_no_endpoints(fresh_cookies: TestClient) -> None:
+def test_not_configured_means_no_button_and_no_endpoints(
+    fresh_cookies: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, 'OAUTH2_OIDC_ISSUER', '')  # 本机 .env 配了也要能跑
     assert not oidc.enabled()
     assert fresh_cookies.get('/oauth2/oidc/enabled').json()['data'] == {'enabled': False, 'display_name': ''}
     assert fresh_cookies.get('/oauth2/oidc').json()['code'] == 404
@@ -305,3 +309,53 @@ def test_binding_then_login_maps_issuer_and_sub_to_that_user(
         assert 'error' in parse_qs(urlparse(res.headers['location']).query), '另一家的 10001 号被认成了本地用户'
     finally:
         fresh_cookies.delete('/oauth2/me/unbinding', params={'source': 'OIDC'}, headers=token_headers)
+
+
+# ─── 评审补的（#529）─────────────────────────────────────────────────────────
+
+
+def test_an_unverified_email_from_userinfo_is_not_vouched_for_by_the_id_token(idp: FakeIdp) -> None:
+    """🔴 id_token 说 a 验证过，用户信息接口给了另一个 b、没说验没验证：b 不能算验证过（按邮箱关联已有用户看它）"""
+    claims = {'sub': '10001', 'email': 'a@corp.test', 'email_verified': True}
+    user, verified = oidc.to_user(claims, {'sub': '10001', 'email': 'b@corp.test'})
+    assert (user['email'], verified) == ('b@corp.test', False)
+    # 用户信息接口没给邮箱：用 id_token 里那一对
+    user, verified = oidc.to_user(claims, {'sub': '10001'})
+    assert (user['email'], verified) == ('a@corp.test', True)
+
+
+def test_an_overlong_issuer_and_sub_is_refused_instead_of_failing_at_commit(
+    idp: FakeIdp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(errors.AuthorizationError):
+        oidc.to_user({'sub': 'x' * 300}, {})
+
+
+def test_an_unreachable_token_endpoint_goes_back_to_the_login_page(
+    idp: FakeIdp, fresh_cookies: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """IdP 在 authorize 和回调之间挂了：回登录页带原因，不是 API 域名上的一页 500"""
+
+    async def down(_self: OAuth20Base, **_: Any) -> dict[str, Any]:  # ruff:ignore[unused-async]
+        raise httpx.ConnectError('connection refused')
+
+    state, _ = _authorize(fresh_cookies)
+    monkeypatch.setattr(OAuth20Base, 'get_access_token', down)
+    res = _callback(fresh_cookies, state)
+    assert res.status_code in {302, 307}, res.text
+    assert 'error' in parse_qs(urlparse(res.headers['location']).query)
+
+
+def test_an_unreachable_idp_on_authorize_goes_back_to_the_login_page(
+    idp: FakeIdp, fresh_cookies: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def down(_url: str, **_: Any) -> Any:  # ruff:ignore[unused-async]
+        raise httpx.ConnectError('connection refused')
+
+    monkeypatch.setattr(oidc, 'get_json', down)
+    oidc.reset_cache()
+    res = fresh_cookies.get('/oauth2/oidc/authorize', follow_redirects=False)
+    assert res.status_code in {302, 307}, res.text
+    location = urlparse(res.headers['location'])
+    assert f'{location.scheme}://{location.netloc}{location.path}' == settings.OAUTH2_FRONTEND_LOGIN_REDIRECT_URI
+    assert parse_qs(location.query)['error'][0]
