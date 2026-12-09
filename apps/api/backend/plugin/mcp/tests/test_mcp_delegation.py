@@ -43,6 +43,7 @@ from backend.core import conf
 from backend.core.conf import McpDelegationIssuer, Settings, settings
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.plugin.mcp.enums import ToolInvocationStatus
+from backend.plugin.mcp.gateway.auth import delegation_issuer_problems
 from backend.plugin.mcp.hooks import MCP_PATH
 from backend.plugin.mcp.model import AiToolInvocation
 from backend.utils.snowflake import snowflake
@@ -192,12 +193,22 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Any:
     return configure
 
 
-def _token(sub: str, **overrides: Any) -> str:
-    """照中枢那边的签法签一张：iss / aud / iat / exp / sub，HS256，5 分钟"""
+def _token(sub: str, *, exp_in: int = 300, iat_in: int = 0, **overrides: Any) -> str:
+    """照中枢那边的签法签一张：iss / aud / iat / exp / sub，HS256，5 分钟。
+
+    时间用**相对签发那一刻**的偏移（`exp_in` / `iat_in`）：⚠️ 写成参数化里的 `time.time()` 的话，那是收集用例时的时间，
+    整套跑了一个钟头再轮到这条，「签了一小时」那张就只剩不到 5 分钟、被当成好令牌放行（评审发现）
+    """
     now = int(time.time())
     secret = overrides.pop('secret', _SECRET)
     algorithm = overrides.pop('algorithm', 'HS256')
-    claims = {'iss': _ISS, 'aud': settings.MCP_DELEGATION_AUDIENCE, 'iat': now, 'exp': now + 300, 'sub': sub}
+    claims = {
+        'iss': _ISS,
+        'aud': settings.MCP_DELEGATION_AUDIENCE,
+        'iat': now + iat_in,
+        'exp': now + exp_in,
+        'sub': sub,
+    }
     claims.update(overrides)
     claims = {k: v for k, v in claims.items() if v is not None}
     return jwt.encode(claims, secret, algorithm=algorithm)
@@ -273,11 +284,11 @@ class TestRejected:
     @pytest.mark.parametrize(
         'overrides',
         [
-            {'exp': int(time.time()) - 120, 'iat': int(time.time()) - 400},
+            {'exp_in': -120, 'iat_in': -400},
             {'secret': 'someone-else-secret-0123456789abcdef'},
             {'aud': 'some-other-system'},
             {'aud': None},
-            {'exp': int(time.time()) + 3600},
+            {'exp_in': 3600},
             {'iss': 'unknown-hub'},
             {'iat': None},
             {'algorithm': 'HS512'},
@@ -292,6 +303,17 @@ class TestRejected:
         response = _rpc(client, 'tools/list', _token(_username('a'), **overrides))
         assert response.status_code == 401, response.text
         assert 'jsonrpc' not in response.text
+
+    @pytest.mark.parametrize('claim', ['exp', 'iat'])
+    def test_numeric_string_times_are_401_not_500(
+        self, client: TestClient, graph: _Graph, hub: Any, claim: str
+    ) -> None:
+        """🔴 PyJWT 放行 `"1796802330"` 这种数字字符串（只看 `int()` 转不转得过去），
+        减法一碰就 TypeError → 500（评审发现）"""
+        now = int(time.time())
+        value = str(now + 300) if claim == 'exp' else str(now)
+        response = _rpc(client, 'tools/list', _token(_username('a'), **{claim: value}))
+        assert response.status_code == 401, response.text
 
     def test_alg_none_is_rejected(self, client: TestClient, graph: _Graph, hub: Any) -> None:
         now = int(time.time())
@@ -374,6 +396,52 @@ class TestConfig:
         assert issuer.secret == _SECRET
         assert issuer.allow_write is True
         assert issuer.allow_superuser is False
+
+    @pytest.mark.parametrize('rate', [0, -5, 10001])
+    def test_issuer_rate_has_the_same_bounds_as_credentials(self, rate: int) -> None:
+        """同 M2M 凭据的 `ge=1, le=10000`：负数额度交给限流器，表现是一直 429 或报错，看不出是配置写错了"""
+        with pytest.raises(ValidationError):
+            McpDelegationIssuer(secret=_SECRET, rate_per_minute=rate)
+
+    def test_tool_allowlist_problems_are_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """`.env` 里没有「保存」那一步能拦：拼错的工具名、没开 allow_write 却放了写工具，启动时要报出来"""
+        monkeypatch.setattr(
+            settings,
+            'MCP_DELEGATION_ISSUERS',
+            {
+                'ok': McpDelegationIssuer(secret=_SECRET, tools=['dept_list'], allow_write=False),
+                'ok-write': McpDelegationIssuer(secret=_SECRET, tools=['dept_create'], allow_write=True),
+                'typo': McpDelegationIssuer(secret=_SECRET, tools=['dept_lsit']),
+                'ro': McpDelegationIssuer(secret=_SECRET, tools=['dept_list', 'dept_create']),
+            },
+        )
+        problems = delegation_issuer_problems()
+        assert len(problems) == 2, problems
+        assert any('typo' in p and 'dept_lsit' in p for p in problems)
+        assert any('ro' in p and 'dept_create' in p and 'allow_write' in p for p in problems)
+
+    def test_plugin_startup_logs_the_problems(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """只写了检查函数、没接进启动的话，配错了照样没人知道"""
+        from types import SimpleNamespace
+
+        from backend.plugin.mcp import hooks
+
+        async def _no_snapshots() -> int:  # ruff: ignore[unused-async]
+            return 0
+
+        errors_logged: list[str] = []
+        monkeypatch.setattr(hooks, 'clear_stale_user_snapshots', _no_snapshots)
+        monkeypatch.setattr(hooks.log, 'error', errors_logged.append)
+        monkeypatch.setattr(
+            settings, 'MCP_DELEGATION_ISSUERS', {'typo': McpDelegationIssuer(secret=_SECRET, tools=['dept_lsit'])}
+        )
+
+        async def _start() -> None:
+            async with hooks.lifespan(SimpleNamespace(state=SimpleNamespace())):  # type: ignore[arg-type]
+                pass
+
+        asyncio.run(_start())
+        assert any('dept_lsit' in e for e in errors_logged), errors_logged
 
     def test_short_secret_is_rejected_at_startup(self) -> None:
         with pytest.raises(ValidationError):

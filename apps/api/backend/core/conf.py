@@ -34,7 +34,7 @@ class McpDelegationIssuer(BaseModel):
     # 只能收窄：None = 被代表的人有权限的全部只读工具
     tools: list[str] | None = None
     # 每分钟请求数，按签发方计（不按被代表的人）；None = MCP_RATE_PER_MINUTE
-    rate_per_minute: int | None = None
+    rate_per_minute: int | None = Field(None, ge=1, le=10000)
 
 
 class Settings(BaseSettings):

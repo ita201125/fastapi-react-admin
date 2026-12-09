@@ -163,6 +163,30 @@ async def authenticate(headers: Any) -> McpPrincipal:
     return McpPrincipal(client=client, user=user)
 
 
+def delegation_issuer_problems() -> list[str]:
+    """签发方配置里 `tools` 白名单的问题（同 M2M 凭据保存时 `mcp_client_service._check` 的两条）。
+
+    - 拼错的工具名 → 那个工具对谁都永远不出现，看起来像「权限不够」
+    - 没开 `allow_write` 却放了写工具 → 入口只读，放进去也调不了，却让人以为能调
+
+    配置在 `.env` 里、没有「保存」那一步可以拦，所以启动时核一遍、打错误日志
+    （不拦启动：一个签发方配错不该把整个系统带下去）
+    """
+    from backend.plugin.mcp.core.registry import get_tool, load_builtin_tools
+
+    load_builtin_tools()
+    problems = []
+    for iss, issuer in settings.MCP_DELEGATION_ISSUERS.items():
+        names = issuer.tools or []
+        unknown = [name for name in names if get_tool(name) is None]
+        if unknown:
+            problems.append(f'签发方 {iss} 的 tools 里有不存在的工具：{"、".join(unknown)}')
+        mutating = [name for name in names if (tool := get_tool(name)) is not None and tool.mutating]
+        if mutating and not issuer.allow_write:
+            problems.append(f'签发方 {iss} 没开 allow_write，tools 里的写工具调不了：{"、".join(mutating)}')
+    return problems
+
+
 def _verification_key(issuer: McpDelegationIssuer) -> str:
     """验签用的密钥。现在是 HS256 共享密钥；以后接 JWKS 只改这里（按 `kid` 取公钥）"""
     return issuer.secret
@@ -195,9 +219,14 @@ def _verify_delegation(token: str) -> tuple[str, McpDelegationIssuer, dict[str, 
         )
     except jwt.PyJWTError:
         raise invalid from None
+    exp, iat = claims['exp'], claims['iat']
+    # 🔴 PyJWT 只看 `int(exp)` 转不转得过去：`"1796802330"` 这种数字字符串照样放行，下面一减就 TypeError → 500。
+    # RFC 7519 要求是 NumericDate（数），不是数就按无效令牌拒
+    if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in (exp, iat)):
+        raise invalid
     # 🔴 有效期上限看的是签发方**签了多长**，不是「现在还剩多久」：一张签了一天的令牌，
     # 在前 5 分钟里用也要拒 —— 否则签发方把有效期配长了，这边一点察觉都没有
-    if claims['exp'] - claims['iat'] > settings.MCP_DELEGATION_MAX_TTL_SECONDS:
+    if exp - iat > settings.MCP_DELEGATION_MAX_TTL_SECONDS:
         raise invalid
     return iss, issuer, claims
 
