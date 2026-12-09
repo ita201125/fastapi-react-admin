@@ -1,15 +1,12 @@
-from typing import Annotated, Any
-
-from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi import APIRouter, Depends, Request, Response
 from pyrate_limiter import Duration, Rate
 from starlette.responses import StreamingResponse
 
-from backend.common.response.response_schema import ResponseSchemaModel, response_base
 from backend.common.security.permission import RequestPermission
 from backend.common.security.rbac import DependsRBAC
 from backend.core.conf import settings
-from backend.plugin.ai.schema.conversation import ChatParam, ConfirmToolParam
-from backend.plugin.ai.service.chat_service import chat_service, get_pending_confirm
+from backend.plugin.ai.schema.conversation import ChatParam
+from backend.plugin.ai.service.chat_service import chat_service
 from backend.utils.limiter import RateLimiter
 
 router = APIRouter()
@@ -35,7 +32,7 @@ async def _chat_limit(request: Request, response: Response) -> None:
 
 
 # SSE 的响应头在第一个字节发出时就定死了，流中途失败**改不了状态码**。
-# 所以这两条路由的错误一律走 `type: "error"` 事件帧，前端只认那个（见 core/events.py）。
+# 所以这条路由（和 MCP 插件里的确认）的错误一律走 `type: "error"` 事件帧，前端只认那个（见 core/events.py）。
 _SSE_HEADERS = {
     'Cache-Control': 'no-cache',
     'Connection': 'keep-alive',
@@ -59,28 +56,3 @@ async def chat_stream(request: Request, obj: ChatParam) -> StreamingResponse:
         media_type='text/event-stream',
         headers=_SSE_HEADERS,
     )
-
-
-@router.post(
-    '/tools/confirm',
-    summary='确认执行一个变更类工具（SSE 流式）',
-    dependencies=[Depends(RequestPermission('ai:chat:use')), DependsRBAC],
-)
-async def confirm_tool(request: Request, obj: ConfirmToolParam) -> StreamingResponse:
-    return StreamingResponse(
-        chat_service.confirm_tool(user=request.user, token=obj.token),
-        media_type='text/event-stream',
-        headers=_SSE_HEADERS,
-    )
-
-
-@router.get(
-    '/tools/confirm/{token}',
-    summary='查看一个待确认的变更（只读，不消费令牌）',
-    # 和确认同一个权限：看得到却点不了确认，等于一个死胡同
-    dependencies=[Depends(RequestPermission('ai:chat:use')), DependsRBAC],
-)
-async def get_pending(
-    request: Request, token: Annotated[str, Path(description='确认令牌')]
-) -> ResponseSchemaModel[dict[str, Any]]:
-    return response_base.success(data=await get_pending_confirm(user=request.user, token=token))

@@ -14,10 +14,6 @@ from backend.common.log import log
 from backend.core.conf import settings
 from backend.database.db import async_db_session
 from backend.database.redis import redis_client
-from backend.plugin.ai.core.dispatcher import DispatchOutcome, _error_text, tool_dispatcher
-from backend.plugin.ai.core.events import AgentEvent, DoneEvent, ErrorEvent, ToolResultEvent
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest
-from backend.plugin.ai.core.registry import get_tool
 from backend.plugin.ai.crud.crud_conversation import ai_message_dao
 from backend.plugin.ai.crud.crud_provider import ai_provider_dao
 from backend.plugin.ai.engines.registry import build_engine
@@ -25,6 +21,10 @@ from backend.plugin.ai.enums import MessageRole
 from backend.plugin.ai.llm.client import user_facing_error
 from backend.plugin.ai.service.conversation_service import conversation_service
 from backend.plugin.ai.service.provider_service import ai_provider_service
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.events import AgentEvent, ErrorEvent
+from backend.plugin.mcp.core.ports import RunContext
+from backend.plugin.mcp.service import confirm_service
 
 _SYSTEM_PROMPT = """你是这套后台管理系统的 AI 助手。
 
@@ -237,107 +237,6 @@ class ChatService:
             with anyio.CancelScope(shield=True):
                 await redis_client.eval(_RELEASE_LOCK, 1, lock_key, lock_token)
 
-    @staticmethod
-    async def confirm_tool(*, user: Any, token: str) -> AsyncIterator[str]:
-        """用户点了确认之后，真正执行那个变更类工具。
-
-        令牌是**一次性**的：先消费再执行（同用户批量导入的 `import_token`）。
-        顺序反过来的话，执行失败时令牌还在，用户刷新页面能把同一个变更再提交一次。
-
-        顺序是「读 → 验归属 → 抢占 → 执行」，两处都是实测踩出来的
-        （`tests/test_ai_confirm.py`）：
-
-        - 🔴 **抢占要原子**：以 `DELETE` 的返回值为准，只有删到的那一个执行。
-          原来是「GET 到就算数、再 DELETE」，热连接池下 5 个并发确认 5 个都读到令牌，
-          同一个变更执行了 5 次（双击、网络重试、两个标签页都会触发）
-        - 🔴 **验归属在抢占之前**：原来先删再比 `user_id`，别人拿到令牌试一次，
-          本人再点确认只会看到「已过期」—— 查不出原因的作废
-        """
-        key = f'{settings.AI_CONFIRM_REDIS_PREFIX}:{token}'
-        raw = await redis_client.get(key)
-        if not raw:
-            yield _sse(ErrorEvent(message='确认已过期，请重新发起这个操作', code='confirm_expired'))
-            return
-
-        staged = json.loads(raw)
-        # 🔴 令牌里记着是谁发起的：换个账号拿到别人的令牌不能执行。
-        # 令牌本身是随机的，但"随机"不等于"不会泄露"（日志、截图、转发都可能带出去）
-        if staged['user_id'] != str(user.id):
-            yield _sse(ErrorEvent(message='这个确认不属于当前用户', code='confirm_mismatch'))
-            return
-
-        if not await redis_client.delete(key):
-            # 并发的另一次确认已经抢到了 —— 对这一次来说令牌就是用过了
-            yield _sse(ErrorEvent(message='确认已过期，请重新发起这个操作', code='confirm_expired'))
-            return
-
-        spec = get_tool(staged['tool'])
-        if spec is None:
-            yield _sse(ErrorEvent(message='工具不存在', code='tool_missing'))
-            return
-
-        async with async_db_session() as db:
-            conversation_id = int(staged['conversation_id'])
-            # channel 原样带回：MCP 发起、网页确认的写操作，审计里仍记作 `mcp:<client>`
-            ctx = RunContext(
-                user=user,
-                conversation_id=conversation_id,
-                db=db,
-                provider=None,
-                channel=staged.get('channel'),
-                pinned=staged.get('pinned') or {},
-            )
-            call = ToolCallRequest(call_id=token, name=staged['tool'], arguments=staged['arguments'])
-            try:
-                outcome = await tool_dispatcher.dispatch(call, ctx, pre_approved=True)
-                await db.commit()
-            except Exception as exc:
-                await db.rollback()
-                ctx.background_tasks.tasks.clear()
-                log.exception('AI 确认执行或提交失败')
-                outcome = DispatchOutcome(
-                    kind='failed',
-                    payload=f'执行失败：{_error_text(exc)}',
-                    summary='操作未提交',
-                )
-            else:
-                try:
-                    await ctx.background_tasks()
-                except Exception:
-                    # The transaction is already committed. A cache invalidation
-                    # failure must not invite the user to repeat the business write.
-                    log.exception('AI 确认提交后任务失败')
-
-        ok = outcome.kind == 'ok'
-        detail = None if ok else outcome.payload[:300]
-        # 结果写回那张卡片所在的消息：刷新之后卡片显示「已执行 / 没执行成功」而不是又一个能点的按钮，
-        # 下一轮对话的历史里模型也看得到「这件事已经办了」（见 `_build_history`）
-        await _settle_confirm(conversation_id, token, 'done' if ok else 'failed', detail)
-
-        yield _sse(ToolResultEvent(call_id=token, name=call.name, ok=ok, summary=outcome.summary, detail=detail))
-        yield _sse(DoneEvent())
-
-
-async def get_pending_confirm(*, user: Any, token: str) -> dict[str, Any]:
-    """给网页确认页读一个待确认的调用（**只读，不消费令牌**）。
-
-    🔴 只给令牌的主人看：MCP 发起的确认链接会经过外部系统、聊天记录、邮件，
-    别人拿到链接也只能看到「这不是你的确认」，看不到要改什么。
-    """
-    key = f'{settings.AI_CONFIRM_REDIS_PREFIX}:{token}'
-    raw = await redis_client.get(key)
-    if not raw:
-        raise errors.NotFoundError(msg='确认已过期或已经处理过，请重新发起这个操作')
-    staged = json.loads(raw)
-    if staged['user_id'] != str(user.id):
-        raise errors.ForbiddenError(msg='这个确认不属于当前登录的用户')
-    return {
-        'tool': staged['tool'],
-        'preview': staged.get('preview') or '',
-        'channel': staged.get('channel'),
-        'expires_in': max(await redis_client.ttl(key), 0),
-    }
-
 
 async def _resolve_provider(db: Any, provider_id: int | None) -> Any:
     """定位这次对话该用哪个供应商。
@@ -449,8 +348,12 @@ async def _persist_turn(db: Any, ctx: RunContext, conversation_id: int, text: st
     await ctx.background_tasks()
 
 
+@confirm_service.on_settled
 async def _settle_confirm(conversation_id: int, token: str, outcome: str, detail: str | None) -> None:
-    """把确认结果写回卡片所在的那条助手消息。
+    """把确认结果写回卡片所在的那条助手消息（确认本身在 MCP 插件，`confirm_service.confirm_stream`）。
+
+    刷新之后卡片显示「已执行 / 没执行成功」而不是又一个能点的按钮，下一轮对话的历史里模型也看得到「这件事已经办了」
+    （见 `_build_history`）。MCP 发起的确认没有对话（`conversation_id = 0`），查不到消息就什么都不做。
 
     用新会话：工具执行失败时原来那个会话可能处在待回滚状态。写不进去只记日志 ——
     工具已经执行了，不能因为「卡片状态没更新」让用户以为没执行
