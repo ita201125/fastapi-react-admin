@@ -15,7 +15,8 @@ import sqlalchemy as sa
 from starlette.testclient import TestClient
 
 from backend.core.conf import settings
-from backend.plugin.ai.model import AiMcpClient, AiProvider
+from backend.plugin.ai.model import AiProvider
+from backend.plugin.mcp.model import AiMcpClient
 from backend.tests.utils.data_change import (
     assert_never_recorded,
     changes_of,

@@ -502,7 +502,7 @@ class Settings(BaseSettings):
         'old_password',
         'new_password',
         'confirm_password',
-        # MCP 凭据新建 / 重新生成时的明文令牌（`plugin/ai/schema/mcp_client.py: IssuedAiMcpToken`）。
+        # MCP 凭据新建 / 重新生成时的明文令牌（`plugin/mcp/schema/mcp_client.py: IssuedAiMcpToken`）。
         # 不进名单的话操作日志会把它原样落进 response_body —— 永久、且日志表有自己的查看权限
         'mcp_token',
         # 能力开放应用新建 / 重置密钥时的明文 SK（`plugin/open/schema/app.py: IssuedOpenSecret`），同上；
@@ -691,25 +691,30 @@ class Settings(BaseSettings):
     WORKFLOW_AI_APPROVE_ENABLED: bool = True
 
     ##################################################
-    # [ Plugin ] ai
+    # [ Plugin ] ai（网页对话；#514 删）
     ##################################################
     # 基础配置（in plugin.toml）
     AI_AGENT_ENGINE: str
     AI_MAX_TOOL_ROUNDS: int
+    # 模型密钥的落库加密密钥（64 位十六进制）。留空 = 拒绝保存密钥，不会静默存明文
+    AI_ENCRYPT_SECRET_KEY: str
+    # 网页对话每人每分钟最多发多少句（每句都是一次或几次计费的模型请求）
+    AI_CHAT_RATE_PER_MINUTE: int
+
+    ##################################################
+    # [ Plugin ] mcp（#513 从 ai 拆出来；键名改成 MCP_* 是 #521 的事）
+    ##################################################
+    # 基础配置（in plugin.toml）
     AI_TOOL_DOMAINS: list[str]
     AI_CONFIRM_MUTATING_TOOLS: bool
     AI_CONFIRM_TOKEN_EXPIRE_SECONDS: int
     AI_CONFIRM_REDIS_PREFIX: str
     AI_EXTERNAL_HTTP_TIMEOUT: int
     AI_EXTERNAL_HTTP_USE_PROXY: bool
-    # 模型密钥的落库加密密钥（64 位十六进制）。留空 = 拒绝保存密钥，不会静默存明文
-    AI_ENCRYPT_SECRET_KEY: str
-    # MCP 网关：外部系统以「M2M 凭据 + 声明的代理用户」调只读工具（见 plugin/ai/AGENTS.md）
+    # MCP 网关：外部系统以「M2M 凭据 + 声明的代理用户」调工具（见 plugin/mcp/AGENTS.md）
     AI_MCP_ENABLED: bool
     # 每份凭据每分钟最多多少次请求（凭据里的 rate_per_minute 可单独覆盖）
     AI_MCP_RATE_PER_MINUTE: int
-    # 网页对话每人每分钟最多发多少句（每句都是一次或几次计费的模型请求）
-    AI_CHAT_RATE_PER_MINUTE: int
     # 前端的访问地址：MCP 发起的写操作要拼一个「回网页确认」的链接
     AI_WEB_BASE_URL: str
 

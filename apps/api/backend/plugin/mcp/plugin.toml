@@ -1,0 +1,44 @@
+[plugin]
+summary = "MCP 能力接入"
+version = "0.0.1"
+description = "通过 MCP 把系统能力提供给 agent 中枢：工具注册 · 权限 / 数据范围 / 审计 · 写操作本人确认 · 外部系统凭据"
+author = "yile"
+tags = ["agent", "mcp"]
+database = ["mysql", "postgresql", "sqlserver"]
+
+[app]
+router = ["v1"]
+
+[settings]
+# ⚠️ 键名还是 AI_ 开头（#513 只搬家）；改名、新旧并存一个 minor 是 #521 的事
+# 网页对话里变更类工具是否强制二次确认（关掉 = 模型说调用就直接执行，谨慎）。
+# 只管本人在网页上聊天这一个入口：MCP 等替别人发起的写操作**永远**要本人在网页确认，不受它影响（#314）
+AI_CONFIRM_MUTATING_TOOLS = true
+AI_CONFIRM_REDIS_PREFIX = "fba:ai:confirm"
+# 二次确认令牌的存活时间与 Redis 前缀
+AI_CONFIRM_TOKEN_EXPIRE_SECONDS = 300
+# 外部 HTTP 工具（如天气）的超时与代理。
+# trust_env=true 表示"尊重环境里配了什么"：没配代理就直连，配了就走代理。
+AI_EXTERNAL_HTTP_TIMEOUT = 15
+AI_EXTERNAL_HTTP_USE_PROXY = true
+# MCP 网关（/api/v1/ai/mcp）。默认关；外部系统的凭据在「AI 助手 → MCP 凭据」页里发。
+# 第一版只开放只读工具；写操作在 MCP 上一律拒绝（要人确认的事回网页端做）。
+AI_MCP_ENABLED = false
+# 每份凭据每分钟的请求上限（凭据里写 rate_per_minute 可单独覆盖）。按凭据计，不按 IP：
+# 外部系统通常从一台机器、代表很多人来调，按 IP 限等于把所有人塞进一份额度，而按代理用户限
+# 又挡不住「一份泄露的凭据轮换着代表不同的人」
+AI_MCP_RATE_PER_MINUTE = 120
+# 开放给 AI 的工具域；下游项目按需增删，注册了但不在这里的域不会出现在工具清单里
+AI_TOOL_DOMAINS = [
+  "system",
+  "role",
+  "dept",
+  "menu",
+  "user",
+  "log",
+  "weather",
+  "workflow"
+]
+# 前端地址（不带末尾斜杠）。凭据开了「允许写操作」时，MCP 发起的写操作不会直接执行，
+# 而是返回 `<这里>/ai/confirm?token=…` 让被代表的人本人登录确认。部署时改成真实域名
+AI_WEB_BASE_URL = "http://localhost:8888"

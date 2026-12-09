@@ -16,8 +16,10 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from backend.common.log import log
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.events import (
+from backend.plugin.ai.core.ports import RunContext, ToolCallRequest, ToolSchema
+from backend.plugin.ai.llm.client import OpenAICompatClient, accumulate_tool_calls, user_facing_error
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.events import (
     AgentEvent,
     ConfirmRequiredEvent,
     DeltaEvent,
@@ -27,8 +29,6 @@ from backend.plugin.ai.core.events import (
     ToolResultEvent,
     UsageEvent,
 )
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest, ToolSchema
-from backend.plugin.ai.llm.client import OpenAICompatClient, accumulate_tool_calls, user_facing_error
 
 
 def to_openai_tools(tools: list[ToolSchema]) -> list[dict[str, Any]]:

@@ -20,12 +20,12 @@ import pytest
 from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
-from backend.plugin.ai.core.dispatcher import DispatchOutcome, tool_dispatcher
-from backend.plugin.ai.core.ports import RunContext, ToolSchema
 from backend.plugin.ai.engines import registry as engine_registry
 from backend.plugin.ai.engines.native import NativeLoopEngine
 from backend.plugin.ai.engines.pydantic_ai_engine import PydanticAIEngine, split_history
 from backend.plugin.ai.llm.client import OpenAICompatClient, StreamDelta
+from backend.plugin.mcp.core.dispatcher import DispatchOutcome, tool_dispatcher
+from backend.plugin.mcp.core.ports import RunContext, ToolSchema
 
 _TOOLS = [
     ToolSchema(

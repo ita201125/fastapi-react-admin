@@ -103,7 +103,7 @@ PR 第一版合并前跑了一次独立评审，下面五条都是**读代码能
 （`db.add()` 那一刻由 `transient_to_pending` 记），所以提交发生在 `with` 外面也没关系。
 
 🔴 AI 对话是 SSE 流式响应，生成器跑起来时请求上下文（starlette-context）可能已经收尾了，从上下文里取操作人会拿到空 ——
-`plugin/ai/core/dispatcher.py: _invoke` 显式传 `ctx.user.id`。批量导入（`import_service`）和第三方登录（建号 / 同步头像）同理。
+`plugin/mcp/core/dispatcher.py: _invoke` 显式传 `ctx.user.id`。批量导入（`import_service`）和第三方登录（建号 / 同步头像）同理。
 定时任务在 `with_timeout` 里统一包（一期这五个对象还没有任务会改，口子先接上）。
 
 ## 顺手修的：`last_login_time` 带 `onupdate`（上游带过来的）
