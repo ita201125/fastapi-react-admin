@@ -8,7 +8,7 @@
 
 **A batteries-included admin foundation · FastAPI + React 19 + shadcn/ui**
 
-Row-level permissions · multi-tab that keeps state · approval workflow · an AI assistant that can't overreach · S3 storage with resumable uploads · web, desktop and mobile
+Row-level permissions · multi-tab that keeps state · approval workflow · MCP access for AI agents that can't overreach · S3 storage with resumable uploads · web, desktop and mobile
 
 [Live demo](https://fra.wubunan.com/sign-in) · [Docs](https://yile2020.github.io/fastapi-react-admin/en/) · [DeepWiki project guide](https://deepwiki.com/yile2020/fastapi-react-admin) · [Quick start](#quick-start) · [Features](#features) · [Releases](https://github.com/yile2020/fastapi-react-admin/releases)
 
@@ -78,14 +78,14 @@ AI changes code fast, so every change needs something to catch it:
 - **Tests** — 1,600+ tests against a real database and a real browser, no mocks, on every CI run; the [E2E report](https://yile2020.github.io/fastapi-react-admin/e2e/) is public
 - **Types** — the frontend/backend contract is generated from OpenAPI; mobile infers every request's types from it, so an API change the screens didn't follow fails type checking (the web client is still migrating, and its call sites currently declare response types by hand)
 - **Rules written for AI** — 50+ per-directory `CLAUDE.md` / `AGENTS.md` files record pitfalls found by testing; a coding assistant reads the one for whatever directory it edits
-- **A backend inside the AI ecosystem** — Python + FastAPI, with the built-in AI assistant on pydantic-ai
+- **A backend inside the AI ecosystem** — Python + FastAPI; capabilities are exposed over MCP to an external agent hub, and AI pre-review in approvals works with any OpenAI-compatible API
 
 ## ✨ Why this one
 
 - **Permissions down to which rows you see** — beyond menus and buttons there are data scopes: on the same user table, a department manager only sees their own department. Rules live on model columns, and the UI warns you when a rule is misconfigured
 - **Tabs that keep their state** — built on React 19's `<Activity>`: a half-filled form, the page you were on, an expanded tree are all still there when you switch back; view state lives in the URL, so a refresh doesn't lose it either
 - **Approval workflow out of the box** — a Feishu-style form designer and flow tree, with or-sign / co-sign, send back, add approvers, take back and timeouts
-- **An AI assistant that can't overreach** — it can do exactly what the signed-in user can do; write actions are previewed and only run after the user confirms, and every call is audited. External systems can reach the same tools through an MCP gateway
+- **MCP access that can't overreach** — an external agent hub (Yuxi, LibreChat, Claude Desktop…) calls tools as the signed-in user, via a short-lived delegation JWT, and can do exactly what that user can do; writes only return a preview and a link, run after the user confirms on the web, and every call is audited
 - **Large files, handled** — local disk or S3-compatible storage, instant upload by hash, parallel chunks, resume after a page refresh, and one upload tray for everything in flight
 - **Pick your database** — PostgreSQL, SQL Server or MySQL, same code
 - **Beyond the browser** — an Electron desktop app (installers for three platforms with auto-update) and a native mobile app
@@ -101,7 +101,7 @@ AI changes code fast, so every change needs something to catch it:
 | **Multi-tab** | free with Vue's `keep-alive`; most React templates don't have it, or lose state when you switch away | React 19 **`<Activity>`**: open tabs stay mounted, DOM and state survive switching |
 | **Component base** | most are still on shadcn's older Radix version | already on **Base UI**, shadcn's current default (zero `@radix-ui` imports), plus a component sandbox you can copy code from |
 | **Database** | usually just one | **pick one of three**: PostgreSQL (default) · SQL Server · MySQL |
-| **Business features** | users / roles / menus | plus approval workflow, AI assistant, open API, files & storage, messaging and scheduled jobs |
+| **Business features** | users / roles / menus | plus approval workflow, MCP access, open API, files & storage, messaging and scheduled jobs |
 | **Tests** | mostly none, or component unit tests with mocks | 1,400+ backend + 150+ end-to-end browser tests, **against real dependencies, no mocks** |
 
 ## Features
@@ -114,7 +114,7 @@ AI changes code fast, so every change needs something to catch it:
 | **Workspace** | customizable dashboard (cards appear by permission · layout saved per user on the server) · multi-tab (pin / drag / reload) · command palette ⌘K · shortcuts · guided tour · theme / radius / tab style · per-user time zone · Chinese & English |
 | **Files & storage** | file manager with previews (pdf / docx / xlsx / images / archives) · local + S3-compatible storage · pre-signed downloads · recycle bin · instant upload · chunked & resumable uploads · attachment panel for any page |
 | **Approval workflow** | form designer · flow tree (approve / CC / conditional branches) · approve / reject / transfer / send back / take back / add approvers · timeout reminders and auto-actions · drafts · urgent · handover · AI pre-review / form filling / AI approval nodes |
-| **AI assistant** | full-page chat + side drawer · tool calls bound by permissions and data scopes · preview + confirm for writes · audit log · MCP gateway |
+| **MCP access** | expose capabilities to an external agent hub over MCP · delegation JWT acting as the signed-in user · tool calls bound by permissions and data scopes · preview + confirm on the web for writes · audit log |
 | **Open API** | AK/SK-signed endpoints · scopes / IP allow-list / replay protection / rate limits · call logs · incremental sync · Python / Node / Java SDKs · webhook subscriptions (Standard Webhooks signatures · retries · delivery log · bulk resend) |
 | **Messages & notifications** | in-app notifications (real-time) · notices (rich text + attachments · audiences · scheduled publishing · pinned / level / expiry · pop-up after sign-in with required acknowledgement · top banner · sign-in page notices · read stats) · notification routing (email / SMS / Feishu · DingTalk · WeCom group bots · per-event policies · delivery log) · SMS (Alibaba Cloud / Tencent Cloud) |
 | **Scheduled jobs** | online scheduling · cron preview · run history |
@@ -127,7 +127,7 @@ AI changes code fast, so every change needs something to catch it:
 | | |
 |---|---|
 | **Frontend** | React 19 · TypeScript 6 · Vite 8 · TanStack Router / Query / Table v9 · Tailwind CSS 4 · shadcn/ui (Base UI) · zustand · Tiptap 3 · i18next |
-| **Backend** | FastAPI · Pydantic 2 · SQLAlchemy 2 (async) · Alembic · Redis · Celery · Socket.IO · Apache OpenDAL · pydantic-ai |
+| **Backend** | FastAPI · Pydantic 2 · SQLAlchemy 2 (async) · Alembic · Redis · Celery · Socket.IO · Apache OpenDAL · MCP |
 | **Databases** | PostgreSQL · SQL Server · MySQL |
 | **Clients** | Electron 42 · Expo 57 / React Native 0.86 |
 | **Tooling** | pnpm + turbo monorepo · uv · ruff · pytest · Playwright · GitHub Actions |
