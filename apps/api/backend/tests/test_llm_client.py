@@ -224,6 +224,16 @@ class TestUserFacingError:
         cause = httpx.ConnectError('All connection attempts failed')
         assert user_facing_error(cause) == CONNECT_FAILED
 
+    def test_wrapped_connect_failure_is_recognised_through_the_chain(self) -> None:
+        """调用方把连接错误包一层再 `raise … from e`：只看最外层的话说的是「RuntimeError」，不是「连不上」"""
+        try:
+            try:
+                raise httpx.ConnectError('All connection attempts failed')
+            except httpx.ConnectError as cause:
+                raise RuntimeError('llm call failed') from cause
+        except RuntimeError as wrapped:
+            assert user_facing_error(wrapped) == CONNECT_FAILED
+
     def test_unknown_exception_text_is_not_shown(self) -> None:
         message = user_facing_error(RuntimeError(f'connect to http://10.0.0.5:9200/{SECRET} failed'))
         assert SECRET not in message

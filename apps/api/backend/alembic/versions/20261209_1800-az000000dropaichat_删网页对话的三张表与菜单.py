@@ -23,7 +23,7 @@ Create Date: 2026-12-09 18:00:00+08:00
 `fba init` 末尾 `stamp head` 不会执行这里。
 
 降级：表按删之前的结构建回来（空表）；菜单只在雪花模式下按种子 ID 补回（同 `ax000000mcpmenu`），角色授权不恢复。
-原地改名的「MCP 接入」不改回去 —— 改回去也只是一个名字不同的目录，两页照常能用。
+原地改名的「MCP 接入」：雪花库上占着「AI 助手」种子 ID 的那一行改回去（不改的话补菜单撞主键）；自增库上不动。
 """
 
 import sqlalchemy as sa
@@ -56,6 +56,12 @@ _MCP_DIR = 'McpAccess'
 
 _CHILDREN = sa.text('SELECT COUNT(*) FROM sys_menu WHERE parent_id = :parent')
 _SET_PARENT = sa.text('UPDATE sys_menu SET parent_id = :new WHERE parent_id = :old')
+#: 「AI 助手」在种子里的 ID（三个方言同一个）
+_DIR_SEED_ID = 2210000000000000001
+_BACK_TO_AI_DIR = sa.text(
+    "UPDATE sys_menu SET name = :name, title = 'AI 助手', path = '/ai', icon = 'mdi:robot-outline', sort = 8 "
+    'WHERE id = :id'
+)
 _TO_MCP_DIR = sa.text(
     "UPDATE sys_menu SET name = :name, title = 'MCP 接入', path = '/mcp', icon = 'mdi:connection', sort = 9 "
     'WHERE id = :id'
@@ -208,9 +214,13 @@ def downgrade() -> None:
     if context.is_offline_mode() or not seeded_pk_mode():
         return
     conn = op.get_bind()
+    # 🔴 升级时「AI 助手」被原地改成了「MCP 接入」（雪花库上，下面挂着东西、又没有别的「MCP 接入」时）：那一行还占着
+    # 「AI 助手」的种子 ID，`add_menu` 只按名字判存在，直接插就撞主键（评审发现，实测 UniqueViolation）。改回去就行
+    if scalar(conn, 'sys_menu', 'id', name=_MCP_DIR) == _DIR_SEED_ID:
+        conn.execute(_BACK_TO_AI_DIR.bindparams(name=_DIR, id=_DIR_SEED_ID))
     # 种子里的 ID（`plugin/ai/sql/*/init_snowflake.sql`，#514 删掉之前那份）
     add_menu(
-        conn, menu_id=2210000000000000001, name=_DIR, title='AI 助手', path='/ai', icon='mdi:robot-outline',
+        conn, menu_id=_DIR_SEED_ID, name=_DIR, title='AI 助手', path='/ai', icon='mdi:robot-outline',
         menu_type=0, sort=8, display=1,
     )  # fmt: skip
     add_menu(
