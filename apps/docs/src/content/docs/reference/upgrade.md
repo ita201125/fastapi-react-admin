@@ -91,7 +91,7 @@ TAG=<旧> bash prod.sh up
 
 对话功能是整块下线，没有可以并存的新接口，所以对话相关的内部接口这次**没有过渡期**，是上面兼容承诺「内部接口」一行的例外；MCP 的接口和配置键照常新旧并存到 2.0。
 
-**1. 网页对话和模型密钥管理下线，会话记录不迁移。** 「AI 助手 → 对话助手」整页对话、顶栏的侧滑抽屉和「模型密钥管理」页删掉了，接口 `/api/v1/ai/chat`、`/api/v1/ai/conversations`、`/api/v1/ai/providers` 一并删除。这一版的迁移会删掉 `ai_conversation`、`ai_message`、`ai_provider` 三张表和对应的菜单、权限码：**库里的对话记录和模型密钥升级后就没了**，要留的话升级前自己导出。降级不会把它们找回来，要恢复只能用升级前的备份。
+**1. 网页对话和模型密钥管理下线，会话记录不迁移。** 「AI 助手 → 对话助手」整页对话、顶栏的侧滑抽屉和「模型密钥管理」页删掉了，接口 `/api/v1/ai/chat/stream`、`/api/v1/ai/conversations*`、`/api/v1/ai/providers*` 一并删除（MCP 那几个旧路径 `/api/v1/ai/tools`、`/api/v1/ai/mcp-clients`、`/api/v1/ai/chat/tools/confirm` 照常可用，到 2.0）。这一版的迁移 `az000000dropaichat` 会删掉 `ai_conversation`、`ai_message`、`ai_provider` 三张表和对应的菜单、权限码：**库里的对话记录和模型密钥升级后就没了**，要留的话升级前自己导出。降级不会把它们找回来，要恢复只能用升级前的备份。
 
 **2. 审批的 AI 功能改从 `.env` 读模型。** AI 预审、发起时填单、一句话生成流程原来用「模型密钥管理」里的默认模型，1.3.0 起改读三项配置（OpenAI 兼容接口，地址带 `/v1`；也可以直接指向 agent 中枢的模型网关）：
 
@@ -125,7 +125,7 @@ LLM_MODEL='deepseek-chat'
 
 **4. 新增委托 JWT，用户名要两边对齐。** 网关除了 M2M 凭据，还认 agent 中枢代表当前登录的人现场签的短时 JWT（`MCP_DELEGATION_ISSUERS` / `MCP_DELEGATION_AUDIENCE` / `MCP_DELEGATION_MAX_TTL_SECONDS`，默认不认任何签发方，不配就和以前一样）。JWT 里的 `sub` 按**本系统的用户名**对应，**两边的用户名靠人工对齐**：中枢里改了名，或者两边恰好有同名的不同人，就会代表错人，这边察觉不到。启用前把两边账号对一遍，见 [MCP 接入](/features/ai-assistant/#两种凭据)。
 
-**5. MCP 菜单、地址和权限码换了，桌面端要升级。** 「MCP 凭据」「调用日志」挪到顶层的「MCP 接入」菜单下（雪花主键的库由迁移挪；自增主键的库这两项留在原处，照样能用），路由从 `/ai/mcp-client`、`/ai/tool-log` 换成 `/mcp/client`、`/mcp/tool-log`，旧地址重定向。权限码 `ai:mcp:*` → `mcp:client:*`、`ai:log:list` → `mcp:log:list`，迁移按菜单名改，角色授权跟着走；菜单上新旧码并存到 2.0，后端只认新码。网关地址 `/api/v1/ai/mcp` → `/api/v1/mcp`，管理接口 `/api/v1/ai/...` → `/api/v1/mcp/...`，旧路径并存到 2.0。
+**5. MCP 菜单、地址和权限码换了，桌面端要升级。** 「MCP 凭据」「调用日志」挪到顶层的「MCP 接入」菜单下（雪花主键的库由迁移挪，原来的「AI 助手」目录删掉；自增主键的库这两项不动，「AI 助手」目录原地改名成「MCP 接入」，路径改成 `/mcp`），路由从 `/ai/mcp-client`、`/ai/tool-log` 换成 `/mcp/client`、`/mcp/tool-log`，旧地址重定向。权限码 `ai:mcp:*` → `mcp:client:*`、`ai:log:list` → `mcp:log:list`，迁移按菜单名改，角色授权跟着走；菜单上新旧码并存到 2.0，后端只认新码。网关地址 `/api/v1/ai/mcp` → `/api/v1/mcp`，管理接口 `/api/v1/ai/...` → `/api/v1/mcp/...`，旧路径并存到 2.0。
 
 桌面端把前端打进了安装包，**1.2 及以前的桌面端连 1.3.0 的后端**会这样：
 
@@ -135,7 +135,7 @@ LLM_MODEL='deepseek-chat'
 
 所以服务端升到 1.3.0 后，桌面端也装新版（Windows / Linux 的自动更新会在下次退出时装上）。网页端和后端同一次发版，不受影响。
 
-**6. 写操作确认不再要权限码。** 打开 MCP 发来的确认链接，原来要有 `ai:chat:use`，现在只要登录，而且只有被代表的那个人本人能打开；执行时照样按他的权限重新判。原来为了让人能确认而授的 `ai:chat:use` 可以收回（这一版的迁移会把它和 AI 对话的菜单一起删掉）。
+**6. 写操作一律要本人确认，而且不再要权限码。** 1.2 里本人在网页对话中发起的写操作可以用 `AI_CONFIRM_MUTATING_TOOLS` 关掉确认，现在没有这个开关了，所有写操作都要本人在网页上确认。 打开 MCP 发来的确认链接，原来要有 `ai:chat:use`，现在只要登录，而且只有被代表的那个人本人能打开；执行时照样按他的权限重新判。原来为了让人能确认而授的 `ai:chat:use` 可以收回（这一版的迁移会把它和 AI 对话的菜单一起删掉）。
 
 **7. 对接 MCP 的外部系统看一下这三处工具变化。**
 
@@ -143,7 +143,13 @@ LLM_MODEL='deepseek-chat'
 - `dept_list` 每个节点只返回 `id`、`code`、`name`、`parent_id`、`leader_id`、`leader_name`、`status`、`sort`、`children`；`menu_list` 只返回 `id`、`title`、`name`、`type`、`path`、`perms`、`status`、`parent_id`、`children`。原来带着的其他列（图标、组件、`deleted` 等内部列）不再返回
 - `weather_query` 工具删了
 
-**8. 这一版带数据库迁移**：`ax000000mcpmenu`（权限码改名、菜单挪位、调用审计的会话列可空）、`ay000000mcppaths`（MCP 两页的菜单路径），以及删除 AI 对话三张表和菜单的那一条。`bash prod.sh up` 会自动跑。
+**8. 这一版带数据库迁移**：`ax000000mcpmenu`（权限码改名、菜单挪位、调用审计的会话列可空）、`ay000000mcppaths`（MCP 两页的菜单路径）、`az000000dropaichat`（删 AI 对话三张表，「对话助手」「模型密钥管理」菜单连同按钮和角色授权一起删）。`bash prod.sh up` 会自动跑。
+
+**9. 后端和前端要一起升。** 删接口和删页面在同一个版本里：只升后端、网页端还是旧版的话，对话页和抽屉会请求已经删掉的接口。镜像部署按同一个版本号一起拉就没有这个问题；fork 合并上游时也要两边一起合。
+
+**10. 「数据变更」页里的旧记录。** 升级前「模型密钥」的修改历史还在，但实体只显示代号 `ai_provider`，没有中文名，也不能按它筛选。
+
+**11. 给插件作者和 fork。** `backend.plugin.ai.core.registry` 里的 `ai_tool` 等旧导入路径照常可用，到 2.0；新代码请从 `backend.plugin.mcp.core.registry` 导入。`RunContext.user_present` 字段保留到 2.0，但已经不起任何作用。引擎端口 `AgentRuntimePort`、枚举 `MessageRole` / `ProviderType` 删掉了。依赖里去掉了 `pydantic-ai-slim`，`openai` 跟着没了；自己的代码用到它们的要自己加回依赖。
 
 ## 升级到 1.1.1 及以后
 

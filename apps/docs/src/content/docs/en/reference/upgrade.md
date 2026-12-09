@@ -91,7 +91,7 @@ From 1.3.0 the system **no longer has a built-in chat assistant**; it exposes it
 
 Chat is removed as a whole, with no new endpoint to run alongside it, so its internal endpoints get **no transition period**; that is an exception to the "internal API" row of the promises above. The MCP endpoints and setting keys keep their old forms until 2.0 as usual.
 
-**1. Web chat and model credentials are gone, and chat history is not migrated.** The full-page chat under "AI assistant → Chat", the side drawer in the top bar and the "Model credentials" page were removed, along with the `/api/v1/ai/chat`, `/api/v1/ai/conversations` and `/api/v1/ai/providers` endpoints. This release's migration drops the `ai_conversation`, `ai_message` and `ai_provider` tables and their menus and permission codes: **conversations and model keys in the database are gone after the upgrade**, so export anything you want to keep first. Downgrading doesn't bring them back; only the pre-upgrade backup does.
+**1. Web chat and model credentials are gone, and chat history is not migrated.** The full-page chat under "AI assistant → Chat", the side drawer in the top bar and the "Model credentials" page were removed, along with the `/api/v1/ai/chat/stream`, `/api/v1/ai/conversations*` and `/api/v1/ai/providers*` endpoints (the old MCP paths `/api/v1/ai/tools`, `/api/v1/ai/mcp-clients` and `/api/v1/ai/chat/tools/confirm` keep working until 2.0). This release's migration `az000000dropaichat` drops the `ai_conversation`, `ai_message` and `ai_provider` tables and their menus and permission codes: **conversations and model keys in the database are gone after the upgrade**, so export anything you want to keep first. Downgrading doesn't bring them back; only the pre-upgrade backup does.
 
 **2. The approval workflow's AI features read their model from `.env`.** AI pre-review, form filling and one-sentence definition generation used the default model under "Model credentials". From 1.3.0 they read three settings instead (an OpenAI-compatible endpoint with `/v1` in the URL; it can point straight at the agent hub's model gateway):
 
@@ -125,7 +125,7 @@ These keys were **removed outright** with no replacement. Left in `.env` they ca
 
 **4. New: delegation JWTs, with usernames matched by hand.** Besides M2M credentials, the gateway now accepts a short-lived JWT that an agent hub signs on the spot for the signed-in person (`MCP_DELEGATION_ISSUERS` / `MCP_DELEGATION_AUDIENCE` / `MCP_DELEGATION_MAX_TTL_SECONDS`; no issuer is trusted by default, so nothing changes until you configure one). The JWT's `sub` maps to **a username in this system**, and **the two sides' usernames are matched by hand**: if someone is renamed in the hub, or the two sides have different people with the same name, the hub represents the wrong person and this side can't tell. Reconcile the accounts before turning it on; see [MCP access](/en/features/ai-assistant/#two-kinds-of-credential).
 
-**5. MCP menus, addresses and permission codes changed; upgrade the desktop app.** "MCP credentials" and "Tool logs" moved under a top-level "MCP access" menu (the migration moves them on snowflake-ID databases; on auto-increment databases they stay where they were and still work). Routes changed from `/ai/mcp-client` and `/ai/tool-log` to `/mcp/client` and `/mcp/tool-log`; the old addresses redirect. Permission codes `ai:mcp:*` → `mcp:client:*` and `ai:log:list` → `mcp:log:list`; the migration renames them by menu name and role grants follow. Menus carry both old and new codes until 2.0, and the backend checks only the new ones. The gateway moved from `/api/v1/ai/mcp` to `/api/v1/mcp` and the management endpoints from `/api/v1/ai/...` to `/api/v1/mcp/...`; the old paths stay until 2.0.
+**5. MCP menus, addresses and permission codes changed; upgrade the desktop app.** "MCP credentials" and "Tool logs" moved under a top-level "MCP access" menu (on snowflake-ID databases the migration moves them and deletes the old "AI assistant" directory; on auto-increment databases the two pages stay put and the "AI assistant" directory is renamed in place to "MCP access", path `/mcp`). Routes changed from `/ai/mcp-client` and `/ai/tool-log` to `/mcp/client` and `/mcp/tool-log`; the old addresses redirect. Permission codes `ai:mcp:*` → `mcp:client:*` and `ai:log:list` → `mcp:log:list`; the migration renames them by menu name and role grants follow. Menus carry both old and new codes until 2.0, and the backend checks only the new ones. The gateway moved from `/api/v1/ai/mcp` to `/api/v1/mcp` and the management endpoints from `/api/v1/ai/...` to `/api/v1/mcp/...`; the old paths stay until 2.0.
 
 The desktop app bundles its front end, so **a 1.2 or older desktop app talking to a 1.3.0 backend**:
 
@@ -135,7 +135,7 @@ The desktop app bundles its front end, so **a 1.2 or older desktop app talking t
 
 So after upgrading the server to 1.3.0, install the new desktop app too (on Windows and Linux the auto-updater installs it on the next quit). The web app ships with the backend and is not affected.
 
-**6. Confirming a write no longer needs a permission code.** Opening a confirm link sent over MCP used to need `ai:chat:use`; now it only needs a sign-in, and only the represented person can open it. Execution still re-checks their permissions. Any `ai:chat:use` you granted just so people could confirm can go (this release's migration removes it with the chat menus).
+**6. Every write needs the person's confirmation, and confirming no longer needs a permission code.** In 1.2, `AI_CONFIRM_MUTATING_TOOLS` could turn confirmation off for writes the person started in web chat; that switch is gone and every write is confirmed on the web. Opening a confirm link sent over MCP used to need `ai:chat:use`; now it only needs a sign-in, and only the represented person can open it. Execution still re-checks their permissions. Any `ai:chat:use` you granted just so people could confirm can go (this release's migration removes it with the chat menus).
 
 **7. Three tool changes for systems that call MCP.**
 
@@ -143,7 +143,13 @@ So after upgrading the server to 1.3.0, install the new desktop app too (on Wind
 - Each `dept_list` node now returns only `id`, `code`, `name`, `parent_id`, `leader_id`, `leader_name`, `status`, `sort` and `children`; `menu_list` only `id`, `title`, `name`, `type`, `path`, `perms`, `status`, `parent_id` and `children`. Other columns (icon, component, internal ones such as `deleted`) are no longer returned
 - The `weather_query` tool is gone
 
-**8. This release has database migrations**: `ax000000mcpmenu` (permission-code rename, menu move, nullable conversation column in the tool audit), `ay000000mcppaths` (menu paths of the two MCP pages), and the one that drops the three chat tables and their menus. `bash prod.sh up` runs them automatically.
+**8. This release has database migrations**: `ax000000mcpmenu` (permission-code rename, menu move, nullable conversation column in the tool audit), `ay000000mcppaths` (menu paths of the two MCP pages) and `az000000dropaichat` (drops the three chat tables, and the "Chat" and "Model credentials" menus with their buttons and role grants). `bash prod.sh up` runs them automatically.
+
+**9. Upgrade the backend and front end together.** The endpoints and the pages are removed in the same release: a new backend with an old web front end leaves the chat page and drawer calling endpoints that no longer exist. Image deployments pulling one version get both; a fork merging upstream has to merge both sides.
+
+**10. Old records on the Data changes page.** The change history of "Model credentials" from before the upgrade is still there, but its entity shows only the code `ai_provider`, without a display name, and can't be filtered on.
+
+**11. For plugin authors and forks.** Old import paths such as `ai_tool` from `backend.plugin.ai.core.registry` keep working until 2.0; new code should import from `backend.plugin.mcp.core.registry`. `RunContext.user_present` stays until 2.0 but no longer has any effect. The engine port `AgentRuntimePort` and the enums `MessageRole` / `ProviderType` are gone. `pydantic-ai-slim` was dropped from the dependencies, and `openai` with it; add them back yourself if your own code uses them.
 
 ## Upgrading to 1.1.1+
 
