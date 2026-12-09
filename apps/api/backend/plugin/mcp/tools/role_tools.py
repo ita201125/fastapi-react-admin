@@ -76,7 +76,7 @@ async def _preview_create(db: AsyncSession, name: str, code: str, remark: str | 
 @ai_tool(
     name='role_create',
     description=(
-        '新建一个角色（启用状态，还没有任何菜单权限，要另用 role_update_menus 授权）。会先请用户确认再执行。'
+        '新建一个角色（启用状态，还没有任何菜单权限，要另用 role_update_menus 授权）。'
         'code 是角色编码（大写字母开头，只含大写字母、数字、下划线，2-32 位，创建后不可改）。'
     ),
     domain='role',
@@ -101,7 +101,7 @@ async def _preview_rename(db: AsyncSession, role_id: str, new_name: str) -> str:
 
 @ai_tool(
     name='role_rename',
-    description=f'修改角色名称（只改名称，不动编码、状态、菜单权限）。会先请用户确认再执行。{_ROLE_ID_HINT}。',
+    description=f'修改角色名称（只改名称，不动编码、状态、菜单权限）。{_ROLE_ID_HINT}。',
     domain='role',
     perm='sys:role:edit',
     mutating=True,
@@ -140,7 +140,7 @@ async def _preview_set_status(db: AsyncSession, role_id: str, *, enabled: bool) 
     name='role_set_status',
     description=(
         '启用或停用一个角色（enabled=true 启用，false 停用）。停用后拥有它的用户立刻失去它给的菜单和权限。'
-        f'会先请用户确认再执行。{_ROLE_ID_HINT}。'
+        f'{_ROLE_ID_HINT}。'
     ),
     domain='role',
     perm='sys:role:edit',
@@ -262,7 +262,7 @@ async def _preview_update_menus(
 @ai_tool(
     name='role_update_menus',
     description=(
-        '给角色授予 / 收回菜单权限（增量：只动列出来的，其余保持不变）。会先请用户确认再执行。'
+        '给角色授予 / 收回菜单权限（增量：只动列出来的，其余保持不变）。'
         '授予时会自动带上它的上级菜单（否则页面进不去）；收回时会连同它下面的子菜单和按钮一起收回'
         '（否则那些按钮的权限码照样生效）。'
         'grant_menu_ids 是要授予的菜单 ID 列表，revoke_menu_ids 是要收回的，至少给一个。'

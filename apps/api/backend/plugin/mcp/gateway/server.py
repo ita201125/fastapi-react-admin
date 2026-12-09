@@ -118,7 +118,7 @@ def _confirm_text(principal: McpPrincipal, outcome: DispatchOutcome) -> str:
     那个人的登录会话 —— 外部系统声明的身份，到这一步才被本人兑现。
     """
     minutes = max(settings.MCP_CONFIRM_TOKEN_EXPIRE_SECONDS // 60, 1)
-    link = f'{settings.MCP_WEB_BASE_URL.rstrip("/")}/ai/confirm?token={outcome.confirm_token}'
+    link = f'{settings.MCP_WEB_BASE_URL.rstrip("/")}/mcp/confirm?token={outcome.confirm_token}'
     return (
         f'这个操作需要 {principal.user.username} 本人确认后才会执行，现在还没有执行。\n'
         f'将要执行：{outcome.preview}\n'
@@ -128,13 +128,24 @@ def _confirm_text(principal: McpPrincipal, outcome: DispatchOutcome) -> str:
     )
 
 
+def _instructions() -> str:
+    """给 agent 中枢看的「这是哪个系统」（#522）。
+
+    中枢会同时接好几个系统的工具，光看工具名分不出「部门」「角色」是哪家的
+    """
+    return (
+        f'{settings.FASTAPI_TITLE}（{settings.FASTAPI_DESCRIPTION}）的工具：组织架构（用户 · 部门 · 角色 · 菜单权限）、'
+        '登录 / 操作 / 数据变更日志、审批（待办 · 详情 · 同意 · 驳回 · 转交）。'
+        '每次调用都以请求头 X-Acting-User 指定的那个用户的身份执行，只能看到、改到他在本系统里有权限的数据。'
+        '写操作不会立刻执行：返回预演和一个确认链接，要他本人登录本系统网页确认后才执行。'
+        'ID 一律是字符串（雪花 ID），原样转述、原样回传，不要做数值运算。'
+    )
+
+
 def build_server() -> Server[Any]:
     return Server(
-        'fastapi-react-admin',
-        instructions=(
-            '后台管理系统的查询工具。所有调用以 X-Acting-User 指定的用户身份执行，'
-            '只能看到该用户有权限的数据；ID 是字符串（雪花 ID），原样转述，不要做数值运算。'
-        ),
+        settings.FASTAPI_TITLE,
+        instructions=_instructions(),
         on_list_tools=_list_tools,
         on_call_tool=_call_tool,
     )

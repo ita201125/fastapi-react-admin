@@ -214,7 +214,7 @@ class TestLogFilterParams:
             return object()
 
         sentinels: dict[str, object] = {
-            'tool_name': 'weather',
+            'tool_name': 'system_whoami',
             'status': 0,
             'start_time': datetime(2030, 1, 1, tzinfo=UTC),
             'end_time': datetime(2030, 12, 31, tzinfo=UTC),

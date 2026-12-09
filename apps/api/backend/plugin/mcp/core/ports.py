@@ -13,6 +13,12 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTasks
 
+#: 每个写工具的描述末尾都补这一句（`ToolSpec.schema`）。原来每个工具各写一句「会先请用户确认再执行」：
+#: 那是网页对话的说法，接 MCP 的中枢读到会以为调用一次就办完了（#522）
+NEEDS_CONFIRM = (
+    '不会立刻执行：先返回预演，由被代表的用户本人确认后才执行（经 MCP 调用会拿到一个网页确认链接，把它交给那个人）'
+)
+
 
 @dataclass(frozen=True, slots=True)
 class ToolSchema:
@@ -95,10 +101,9 @@ class ToolSpec:
 
     @property
     def schema(self) -> ToolSchema:
-        """去掉可执行体的投影 —— 引擎能看到的只有这些"""
-        return ToolSchema(
-            name=self.name, description=self.description, parameters=self.parameters, mutating=self.mutating
-        )
+        """去掉可执行体的投影 —— 引擎 / MCP 客户端能看到的只有这些。写工具的描述末尾统一补上「怎么确认」（#522）"""
+        description = f'{self.description.rstrip("。")}。{NEEDS_CONFIRM}' if self.mutating else self.description
+        return ToolSchema(name=self.name, description=description, parameters=self.parameters, mutating=self.mutating)
 
 
 @dataclass(slots=True)

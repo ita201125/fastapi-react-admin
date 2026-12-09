@@ -47,7 +47,7 @@ async def system_health_check(db: AsyncSession) -> dict[str, Any]:
 
 @ai_tool(
     name='system_whoami',
-    description='获取当前对话用户自己的信息（用户名、昵称、是否超管、所属部门与角色）。用户问"我是谁/我有什么权限"时用它。',
+    description='获取本次调用所代表的那个用户在本系统里的信息（用户名、昵称、是否超管、所属部门与角色）。用户问"我是谁/我有什么权限"时用它。',
     domain='system',
     perm=None,
 )

@@ -24,11 +24,8 @@ from backend.plugin.mcp.core.dispatcher import tool_dispatcher
 from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
 from backend.plugin.mcp.core.registry import _REGISTRY, load_builtin_tools
 
-# 要连外网的工具不在这里跑（CI 没有外网，红了也说明不了代码的问题）
-_NEEDS_NETWORK = {'weather'}
-
 load_builtin_tools()
-_READ_TOOLS = sorted(s.name for s in _REGISTRY.values() if not s.mutating and s.domain not in _NEEDS_NETWORK)
+_READ_TOOLS = sorted(s.name for s in _REGISTRY.values() if not s.mutating)
 
 # 必须指向一条具体记录的工具：给一个格式对、但不存在的 ID，「查无此单」就说明调用一路走到了 service
 # （签名漂移会在那之前就炸成参数错误）。`'x'` 会在工具自己的格式检查里被拦下，什么都没测到

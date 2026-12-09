@@ -37,7 +37,19 @@ async def dept_list(
     少了它，一个只该看见本部门的人问"有哪些部门"会拿到整棵组织树。
     """
     data_filter = filter_data_permission_for_user(ctx.user, Dept)
-    return await dept_service.get_tree(db=db, data_filter=data_filter, name=name, code=code, phone=None, status=status)
+    tree = await dept_service.get_tree(db=db, data_filter=data_filter, name=name, code=code, phone=None, status=status)
+    return [_dept_node(node) for node in tree]
+
+
+#: `dept_list` 每个节点给出去的字段（#522：写进对接文档，以后只加不删）。原来原样给 service 的整行，
+#: 带着 `deleted` / `deleted_time` 这类内部列 —— 一旦写进文档就成了承诺
+_DEPT_FIELDS = ('id', 'code', 'name', 'parent_id', 'leader_id', 'leader_name', 'status', 'sort')
+
+
+def _dept_node(node: dict[str, Any]) -> dict[str, Any]:
+    out = {key: node.get(key) for key in _DEPT_FIELDS}
+    out['children'] = [_dept_node(child) for child in node.get('children') or []]
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +137,7 @@ async def _preview_create(
 @ai_tool(
     name='dept_create',
     description=(
-        '新建一个部门。会先请用户确认再执行。'
+        '新建一个部门。'
         f'code 是部门编码（大写字母开头，只含大写字母、数字、下划线，2-32 位，创建后不可改）；'
         f'parent_id 不传表示顶级部门。{_DEPT_ID_HINT}。{_LEADER_HINT}。'
     ),
@@ -169,7 +181,7 @@ async def _preview_rename(db: AsyncSession, dept_id: str, new_name: str) -> str:
 
 @ai_tool(
     name='dept_rename',
-    description=f'修改部门名称（只改名称，不动上级、编码、状态）。会先请用户确认再执行。{_DEPT_ID_HINT}。',
+    description=f'修改部门名称（只改名称，不动上级、编码、状态）。{_DEPT_ID_HINT}。',
     domain='dept',
     perm='sys:dept:edit',
     mutating=True,
@@ -207,7 +219,7 @@ async def _preview_set_leader(db: AsyncSession, dept_id: str, leader: str) -> st
 
 @ai_tool(
     name='dept_set_leader',
-    description=f'设置 / 更换部门负责人（只改负责人）。会先请用户确认再执行。{_DEPT_ID_HINT}。{_LEADER_HINT}。',
+    description=f'设置 / 更换部门负责人（只改负责人）。{_DEPT_ID_HINT}。{_LEADER_HINT}。',
     domain='dept',
     perm='sys:dept:edit',
     mutating=True,
