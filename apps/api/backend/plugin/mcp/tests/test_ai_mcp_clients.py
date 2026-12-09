@@ -113,7 +113,7 @@ class TestConfigIsValidatedOnSave:
 
 class TestAccess:
     def test_needs_mcp_permission(self, client: TestClient) -> None:
-        """普通员工（STAFF）没有 `ai:mcp:*`：管理接口一律 403，发凭据这件事只有授权的人能做"""
+        """普通员工（STAFF）没有 `mcp:client:*`：管理接口一律 403，发凭据这件事只有授权的人能做"""
         login = client.post('/auth/login/swagger', params={'username': 'test', 'password': '123456'})
         headers = {'Authorization': f'Bearer {login.json()["access_token"]}'}
         assert client.get(_MGMT, headers=headers).json()['code'] == 403
@@ -123,7 +123,7 @@ class TestAccess:
     def test_last_used_time_is_recorded(
         self, client: TestClient, token_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(settings, 'AI_MCP_ENABLED', True)
+        monkeypatch.setattr(settings, 'MCP_ENABLED', True)
         issued = _create(client, token_headers).json()['data']
         before = client.get(f'{_MGMT}/{issued["id"]}', headers=token_headers).json()['data']['last_used_time']
         headers = {

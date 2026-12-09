@@ -20,7 +20,7 @@ const searchSchema = z.object({
 
 export const Route = createFileRoute("/_auth/ai/tool-log")({
   validateSearch: searchSchema,
-  beforeLoad: requirePerm("ai:log:list"),
+  beforeLoad: requirePerm("mcp:log:list"),
   staticData: { title: "调用日志" },
   component: () => null,
 })

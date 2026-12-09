@@ -119,7 +119,7 @@ def _run(harness: dict[str, Any], scenario: Any) -> Any:
 async def _stage(client: RedisCli, *, owner: int) -> str:
     token = uuid.uuid4().hex
     await client.set(
-        f'{settings.AI_CONFIRM_REDIS_PREFIX}:{token}',
+        f'{settings.MCP_CONFIRM_REDIS_PREFIX}:{token}',
         json.dumps({'tool': _TOOL, 'arguments': {}, 'user_id': str(owner), 'conversation_id': '1'}),
         ex=60,
     )
@@ -158,7 +158,7 @@ class TestConfirmToken:
         async def scenario(client):
             token = await _stage(client, owner=1)
             frames = await _consume(_user(1), token)
-            assert not await client.exists(f'{settings.AI_CONFIRM_REDIS_PREFIX}:{token}')
+            assert not await client.exists(f'{settings.MCP_CONFIRM_REDIS_PREFIX}:{token}')
             return frames
 
         frames = _run(harness, scenario)

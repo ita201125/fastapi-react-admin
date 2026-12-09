@@ -183,7 +183,7 @@ class ToolDispatcher:
         这不是为了省 token：让模型看见一个它调不动的工具，它会反复尝试并向用户解释
         "我没有权限"，而用户看到的是一个像是系统坏了的循环。
         """
-        candidates = tools_in_domains(settings.AI_TOOL_DOMAINS)
+        candidates = tools_in_domains(settings.MCP_TOOL_DOMAINS)
         visible = []
         for spec in candidates:
             if spec.plugin in off_plugins:
@@ -416,20 +416,20 @@ class ToolDispatcher:
         # 时（`123e4567…`）会被解析成数字，确认页拿到的令牌就不对了 —— 表现是一句查不出原因的「已过期」
         token = f'cf_{uuid.uuid4().hex}'
         await redis_client.set(
-            f'{settings.AI_CONFIRM_REDIS_PREFIX}:{token}',
+            f'{settings.MCP_CONFIRM_REDIS_PREFIX}:{token}',
             json.dumps(
                 {
                     'tool': spec.name,
                     'arguments': call.arguments,
                     'user_id': str(ctx.user.id),
-                    'conversation_id': str(ctx.conversation_id),
+                    'conversation_id': None if ctx.conversation_id is None else str(ctx.conversation_id),
                     'channel': ctx.channel,
                     'preview': preview,
                     'pinned': ctx.pinned,
                 },
                 ensure_ascii=False,
             ),
-            ex=settings.AI_CONFIRM_TOKEN_EXPIRE_SECONDS,
+            ex=settings.MCP_CONFIRM_TOKEN_EXPIRE_SECONDS,
         )
         return token
 

@@ -44,7 +44,7 @@ class McpClient(BaseModel):
 
     @property
     def effective_rate(self) -> int:
-        return self.rate_per_minute or settings.AI_MCP_RATE_PER_MINUTE
+        return self.rate_per_minute or settings.MCP_RATE_PER_MINUTE
 
     def may_act_as(self, username: str) -> bool:
         return '*' in self.act_as or username in self.act_as
@@ -115,7 +115,7 @@ async def _resolve_user(username: str) -> Any:
 
 async def authenticate(headers: Any) -> McpPrincipal:
     """从请求头解析出身份；任何一步不通过都抛 `McpAuthError`"""
-    if not settings.AI_MCP_ENABLED:
+    if not settings.MCP_ENABLED:
         raise McpAuthError(404, 'MCP 网关未开启')
     # 🔴 网关是 `hooks.py` 直接挂在主应用上的 Route，不经过插件路由那道 `PluginStatusChecker`：
     # 不在这里判，插件管理里停用了 MCP 插件，外部系统照样能调工具（要等重启才没有这条 Route）。

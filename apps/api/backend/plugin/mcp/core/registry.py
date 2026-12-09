@@ -97,7 +97,7 @@ def ai_tool(
 
     :param name: 工具名，模型看到的就是它（英文小写下划线，和 OpenAI 惯例一致）
     :param description: 给**模型**看的说明——写清楚"什么时候该用它"，不是写给人看的文档
-    :param domain: 工具域，对应 `AI_TOOL_DOMAINS`，整域可开关
+    :param domain: 工具域，对应 `MCP_TOOL_DOMAINS`，整域可开关
     :param perm: 权限码。复用现有 RBAC 权限码，**不要发明新的授权模型**
     :param mutating: 会不会改变系统状态。`True` 触发二次确认 + `is_staff` 校验
     :param preview: 变更类工具**必填**的预演函数（只读），返回「会变成什么」给人确认
@@ -150,7 +150,7 @@ def all_tools() -> list[ToolSpec]:
 
 
 def tools_in_domains(domains: list[str]) -> list[ToolSpec]:
-    """按域筛选。不在 `AI_TOOL_DOMAINS` 里的域**整域不出现**在工具清单里。"""
+    """按域筛选。不在 `MCP_TOOL_DOMAINS` 里的域**整域不出现**在工具清单里。"""
     allowed = set(domains)
     return [spec for spec in _REGISTRY.values() if spec.domain in allowed]
 

@@ -30,16 +30,14 @@ from backend.common.exception import errors
 from backend.core.conf import settings
 from backend.database.db import async_db_session
 from backend.plugin.mcp.core.dispatcher import DispatchOutcome, tool_dispatcher
-from backend.plugin.mcp.core.permission import user_can
 from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
-from backend.plugin.mcp.core.registry import get_tool
 from backend.plugin.mcp.gateway.auth import McpAuthError, McpPrincipal, authenticate
 from backend.utils.limiter import RateLimiter
 
 _PRINCIPAL_KEY = 'ai_mcp_principal'
 
-# MCP 调用没有「会话」，审计表的 conversation_id 是非空列，用 0 占位（雪花 ID 永远不会是 0）
-NO_CONVERSATION = 0
+# MCP 调用没有「会话」：审计表的 conversation_id 记空（#521 之前是非空列，用 0 占位）
+NO_CONVERSATION = None
 
 
 def _principal(ctx: Any) -> McpPrincipal:
@@ -84,25 +82,6 @@ async def _call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.Cal
             is_error=True,
         )
 
-    spec = get_tool(params.name)
-    if (
-        spec is not None
-        and spec.mutating
-        and principal.client.allow_write
-        and not user_can(principal.user, 'ai:chat:use')
-    ):
-        # 确认要在网页的 AI 助手里点，没有这个权限的人点不了 —— 发出去的链接会是一个死胡同
-        return types.CallToolResult(
-            content=[
-                types.TextContent(
-                    type='text',
-                    text=f'{params.name} 需要 {principal.user.username} 本人在网页确认，'
-                    '但他没有 AI 助手的使用权限（ai:chat:use），无法确认。请联系管理员授权。',
-                )
-            ],
-            is_error=True,
-        )
-
     async with async_db_session() as db:
         run_ctx = RunContext(
             user=principal.user,
@@ -138,8 +117,8 @@ def _confirm_text(principal: McpPrincipal, outcome: DispatchOutcome) -> str:
     确认（elicitation 的 form 模式）客户端可以代答，我们验证不了是人点的；而网页确认要求
     那个人的登录会话 —— 外部系统声明的身份，到这一步才被本人兑现。
     """
-    minutes = max(settings.AI_CONFIRM_TOKEN_EXPIRE_SECONDS // 60, 1)
-    link = f'{settings.AI_WEB_BASE_URL.rstrip("/")}/ai/confirm?token={outcome.confirm_token}'
+    minutes = max(settings.MCP_CONFIRM_TOKEN_EXPIRE_SECONDS // 60, 1)
+    link = f'{settings.MCP_WEB_BASE_URL.rstrip("/")}/ai/confirm?token={outcome.confirm_token}'
     return (
         f'这个操作需要 {principal.user.username} 本人确认后才会执行，现在还没有执行。\n'
         f'将要执行：{outcome.preview}\n'

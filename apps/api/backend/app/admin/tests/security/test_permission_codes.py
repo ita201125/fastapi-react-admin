@@ -98,7 +98,9 @@ def _seed_codes() -> set[str]:
         # ⚠️ 不要用 `'([^']+)'` 去配对引号：SQL 用 `''` 转义单引号，遇到一个转义
         # 之后所有配对整体错位，后面的字符串全部取成「两个字符串之间的内容」——
         # 表现是一个命中都没有，而不是报错。直接匹配权限码的形状最稳。
-        codes.update(re.findall(r"'([a-z0-9_]+(?::[a-z0-9_]+)+)'", body))
+        # 一个菜单可以挂多个码（逗号分隔，`split_perms`）：MCP 的几项为了旧桌面端新旧码并存（#521）
+        for match in re.findall(r"'([a-z0-9_]+(?::[a-z0-9_]+)+(?:,[a-z0-9_]+(?::[a-z0-9_]+)+)*)'", body):
+            codes.update(match.split(','))
     return codes
 
 

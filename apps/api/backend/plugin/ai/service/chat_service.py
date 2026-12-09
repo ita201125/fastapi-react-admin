@@ -349,15 +349,17 @@ async def _persist_turn(db: Any, ctx: RunContext, conversation_id: int, text: st
 
 
 @confirm_service.on_settled
-async def _settle_confirm(conversation_id: int, token: str, outcome: str, detail: str | None) -> None:
+async def _settle_confirm(conversation_id: int | None, token: str, outcome: str, detail: str | None) -> None:
     """把确认结果写回卡片所在的那条助手消息（确认本身在 MCP 插件，`confirm_service.confirm_stream`）。
 
     刷新之后卡片显示「已执行 / 没执行成功」而不是又一个能点的按钮，下一轮对话的历史里模型也看得到「这件事已经办了」
-    （见 `_build_history`）。MCP 发起的确认没有对话（`conversation_id = 0`），查不到消息就什么都不做。
+    （见 `_build_history`）。MCP 发起的确认没有对话（`conversation_id` 是 `None`），什么都不做。
 
     用新会话：工具执行失败时原来那个会话可能处在待回滚状态。写不进去只记日志 ——
     工具已经执行了，不能因为「卡片状态没更新」让用户以为没执行
     """
+    if conversation_id is None:
+        return
     try:
         async with async_db_session.begin() as db:
             rows = await ai_message_dao.get_history(db, conversation_id, limit=40)

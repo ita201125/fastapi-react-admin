@@ -3528,6 +3528,135 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mcp/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 获取我能调用的工具清单
+         * @description 返回的是**当前用户**能调用的那些。
+         *
+         *     这个接口存在的理由不只是展示：排查"为什么 AI 说它没有这个能力"时，
+         *     第一步就是看这里有没有那个工具——分不清是"没注册"、"域没开"还是"没权限"
+         *     的话，这类问题只能靠猜。
+         */
+        get: operations["get_my_tools_api_v1_mcp_tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/tools/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页获取 AI 工具调用日志 */
+        get: operations["get_tool_logs_api_v1_mcp_tools_logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 分页获取 MCP 凭据 */
+        get: operations["get_mcp_clients_paginated_api_v1_mcp_clients_get"];
+        put?: never;
+        /** 新建 MCP 凭据（明文令牌只在这次响应里出现） */
+        post: operations["create_mcp_client_api_v1_mcp_clients_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/clients/{pk}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取 MCP 凭据详情 */
+        get: operations["get_mcp_client_api_v1_mcp_clients__pk__get"];
+        /** 更新 MCP 凭据 */
+        put: operations["update_mcp_client_api_v1_mcp_clients__pk__put"];
+        post?: never;
+        /** 删除 MCP 凭据 */
+        delete: operations["delete_mcp_client_api_v1_mcp_clients__pk__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/clients/{pk}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重新生成 MCP 令牌（旧令牌立即失效） */
+        post: operations["rotate_mcp_client_token_api_v1_mcp_clients__pk__rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认执行一个变更类工具（SSE 流式） */
+        post: operations["confirm_tool_api_v1_mcp_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mcp/confirm/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看一个待确认的变更（只读，不消费令牌） */
+        get: operations["get_pending_api_v1_mcp_confirm__token__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/tools": {
         parameters: {
             query?: never;
@@ -3537,6 +3666,7 @@ export interface paths {
         };
         /**
          * 获取我能调用的工具清单
+         * @deprecated
          * @description 返回的是**当前用户**能调用的那些。
          *
          *     这个接口存在的理由不只是展示：排查"为什么 AI 说它没有这个能力"时，
@@ -3559,7 +3689,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 分页获取 AI 工具调用日志 */
+        /**
+         * 分页获取 AI 工具调用日志
+         * @deprecated
+         */
         get: operations["get_tool_logs_api_v1_ai_tools_logs_get"];
         put?: never;
         post?: never;
@@ -3576,10 +3709,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 分页获取 MCP 凭据 */
+        /**
+         * 分页获取 MCP 凭据
+         * @deprecated
+         */
         get: operations["get_mcp_clients_paginated_api_v1_ai_mcp_clients_get"];
         put?: never;
-        /** 新建 MCP 凭据（明文令牌只在这次响应里出现） */
+        /**
+         * 新建 MCP 凭据（明文令牌只在这次响应里出现）
+         * @deprecated
+         */
         post: operations["create_mcp_client_api_v1_ai_mcp_clients_post"];
         delete?: never;
         options?: never;
@@ -3594,12 +3733,21 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 获取 MCP 凭据详情 */
+        /**
+         * 获取 MCP 凭据详情
+         * @deprecated
+         */
         get: operations["get_mcp_client_api_v1_ai_mcp_clients__pk__get"];
-        /** 更新 MCP 凭据 */
+        /**
+         * 更新 MCP 凭据
+         * @deprecated
+         */
         put: operations["update_mcp_client_api_v1_ai_mcp_clients__pk__put"];
         post?: never;
-        /** 删除 MCP 凭据 */
+        /**
+         * 删除 MCP 凭据
+         * @deprecated
+         */
         delete: operations["delete_mcp_client_api_v1_ai_mcp_clients__pk__delete"];
         options?: never;
         head?: never;
@@ -3615,7 +3763,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 重新生成 MCP 令牌（旧令牌立即失效） */
+        /**
+         * 重新生成 MCP 令牌（旧令牌立即失效）
+         * @deprecated
+         */
         post: operations["rotate_mcp_client_token_api_v1_ai_mcp_clients__pk__rotate_post"];
         delete?: never;
         options?: never;
@@ -3632,7 +3783,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 确认执行一个变更类工具（SSE 流式） */
+        /**
+         * 确认执行一个变更类工具（SSE 流式）
+         * @deprecated
+         */
         post: operations["confirm_tool_api_v1_ai_chat_tools_confirm_post"];
         delete?: never;
         options?: never;
@@ -3647,7 +3801,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 查看一个待确认的变更（只读，不消费令牌） */
+        /**
+         * 查看一个待确认的变更（只读，不消费令牌）
+         * @deprecated
+         */
         get: operations["get_pending_api_v1_ai_chat_tools_confirm__token__get"];
         put?: never;
         post?: never;
@@ -9592,9 +9749,9 @@ export interface components {
             id: string | number;
             /**
              * Conversation Id
-             * @description 会话 ID
+             * @description 网页对话的会话 ID（MCP 等没有会话的入口为空）
              */
-            conversation_id: number;
+            conversation_id?: number | null;
             /**
              * User Id
              * @description 发起人 ID
@@ -23948,6 +24105,336 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResponseSchemaModel_GetTaskResultDetail_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_my_tools_api_v1_mcp_tools_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_list_GetToolDetail__"];
+                };
+            };
+        };
+    };
+    get_tool_logs_api_v1_mcp_tools_logs_get: {
+        parameters: {
+            query?: {
+                /** @description 工具名 */
+                tool_name?: string | null;
+                /** @description 状态（0：成功、1：失败、2：无权限、3：待确认、4：已取消） */
+                status?: number | null;
+                /** @description 调用时间起 */
+                start_time?: string | null;
+                /** @description 调用时间止 */
+                end_time?: string | null;
+                /** @description 页码 */
+                page?: number;
+                /** @description 每页数量 */
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_PageData_GetToolInvocationDetail__"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_clients_paginated_api_v1_mcp_clients_get: {
+        parameters: {
+            query?: {
+                /** @description 外部系统名称 */
+                name?: string | null;
+                /** @description 状态 */
+                status?: number | null;
+                /** @description 页码 */
+                page?: number;
+                /** @description 每页数量 */
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_PageData_GetAiMcpClientDetail__"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_mcp_client_api_v1_mcp_clients_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAiMcpClientParam"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_IssuedAiMcpToken_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_client_api_v1_mcp_clients__pk__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 记录 ID */
+                pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_GetAiMcpClientDetail_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_mcp_client_api_v1_mcp_clients__pk__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 记录 ID */
+                pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAiMcpClientParam"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_mcp_client_api_v1_mcp_clients__pk__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 记录 ID */
+                pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_mcp_client_token_api_v1_mcp_clients__pk__rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 记录 ID */
+                pk: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_IssuedAiMcpToken_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_tool_api_v1_mcp_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmToolParam"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_pending_api_v1_mcp_confirm__token__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 确认令牌 */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResponseSchemaModel_dict_str__Any__"];
                 };
             };
             /** @description Validation Error */

@@ -118,7 +118,7 @@ class TestToolVisibility:
         from backend.plugin.mcp.core.dispatcher import tool_dispatcher
 
         visible = {spec.name for spec in tool_dispatcher.visible_tools(_user(superuser=True))}
-        expected = {spec.name for spec in all_tools() if spec.domain in settings.AI_TOOL_DOMAINS}
+        expected = {spec.name for spec in all_tools() if spec.domain in settings.MCP_TOOL_DOMAINS}
         assert visible == expected
 
     def test_schema_is_inferred_from_signature(self) -> None:

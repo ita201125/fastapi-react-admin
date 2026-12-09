@@ -21,7 +21,7 @@ router = APIRouter()
 @router.get(
     '',
     summary='分页获取 MCP 凭据',
-    dependencies=[Depends(RequestPermission('ai:mcp:list')), DependsRBAC, DependsPagination],
+    dependencies=[Depends(RequestPermission('mcp:client:list')), DependsRBAC, DependsPagination],
 )
 async def get_mcp_clients_paginated(
     db: CurrentSession,
@@ -35,7 +35,7 @@ async def get_mcp_clients_paginated(
 @router.get(
     '/{pk}',
     summary='获取 MCP 凭据详情',
-    dependencies=[Depends(RequestPermission('ai:mcp:list')), DependsRBAC],
+    dependencies=[Depends(RequestPermission('mcp:client:list')), DependsRBAC],
 )
 async def get_mcp_client(
     db: CurrentSession, pk: Annotated[int, Path(description='记录 ID')]
@@ -47,7 +47,7 @@ async def get_mcp_client(
 @router.post(
     '',
     summary='新建 MCP 凭据（明文令牌只在这次响应里出现）',
-    dependencies=[Depends(RequestPermission('ai:mcp:add')), DependsRBAC],
+    dependencies=[Depends(RequestPermission('mcp:client:add')), DependsRBAC],
 )
 async def create_mcp_client(
     request: Request, db: CurrentSessionTransaction, obj: CreateAiMcpClientParam
@@ -59,7 +59,7 @@ async def create_mcp_client(
 @router.put(
     '/{pk}',
     summary='更新 MCP 凭据',
-    dependencies=[Depends(RequestPermission('ai:mcp:edit')), DependsRBAC],
+    dependencies=[Depends(RequestPermission('mcp:client:edit')), DependsRBAC],
 )
 async def update_mcp_client(
     request: Request,
@@ -74,7 +74,7 @@ async def update_mcp_client(
 @router.post(
     '/{pk}/rotate',
     summary='重新生成 MCP 令牌（旧令牌立即失效）',
-    dependencies=[Depends(RequestPermission('ai:mcp:edit')), DependsRBAC],
+    dependencies=[Depends(RequestPermission('mcp:client:edit')), DependsRBAC],
 )
 async def rotate_mcp_client_token(
     request: Request, db: CurrentSessionTransaction, pk: Annotated[int, Path(description='记录 ID')]
@@ -86,7 +86,7 @@ async def rotate_mcp_client_token(
 @router.delete(
     '/{pk}',
     summary='删除 MCP 凭据',
-    dependencies=[Depends(RequestPermission('ai:mcp:del')), DependsRBAC],
+    dependencies=[Depends(RequestPermission('mcp:client:del')), DependsRBAC],
 )
 async def delete_mcp_client(
     request: Request, db: CurrentSessionTransaction, pk: Annotated[int, Path(description='记录 ID')]

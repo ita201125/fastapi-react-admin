@@ -15,7 +15,7 @@ _LAST_USED_RESOLUTION = timedelta(minutes=1)
 class CRUDAiMcpClient(DataScopedCRUD[AiMcpClient]):
     """MCP 凭据的数据库操作类"""
 
-    # 系统级配置（同供应商），访问控制靠 `ai:mcp:*` 权限码，不按数据范围过滤
+    # 系统级配置（同供应商），访问控制靠 `mcp:client:*` 权限码，不按数据范围过滤
     data_scope_enabled = False
 
     async def get(self, db: AsyncSession, pk: int) -> AiMcpClient | None:

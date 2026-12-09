@@ -53,7 +53,7 @@ async def _check(db: AsyncSession, obj: AiMcpClientSchemaBase) -> None:
 async def _check_grantable(db: AsyncSession, *, act_as: list[str], allow_superuser: bool, operator: Any) -> None:
     """🔴 **发凭据的人自己够不够格**（#314）：凭据能代表谁，不能超出发它的人自己管得着的范围。
 
-    原来只校验「用户名存在、工具存在」：一个被授予 `ai:mcp:add` / `edit` 的**非超管**管理员，能发一份
+    原来只校验「用户名存在、工具存在」：一个被授予 `mcp:client:add` / `edit` 的**非超管**管理员，能发一份
     `act_as=["*"]` + `allow_superuser=true` 的凭据，再带 `X-Acting-User: admin` 调网关 —— 以超管身份跑全部只读工具，
     不受他自己的数据范围限制；凭据开了写的话，确认链接发给的也是被代表的那个人。
 

@@ -79,12 +79,12 @@ export function AiMcpClientPage() {
                 </div>
                 <div className="flex shrink-0 gap-1">
                   <ChangeHistoryButton entity="ai_mcp_client" entityId={c.id} name={c.name} testId={`mcp-client-history-${c.client_id}`} />
-                  <Can perm="ai:mcp:edit">
+                  <Can perm="mcp:client:edit">
                     <Button size="icon" variant="ghost" className="size-7" aria-label={t('编辑')} onClick={() => openSheet(c)}>
                       <IconPencil className="size-4" />
                     </Button>
                   </Can>
-                  <Can perm="ai:mcp:del">
+                  <Can perm="mcp:client:del">
                     <Button size="icon" variant="ghost" className="size-7" aria-label={t('删除')} onClick={() => setPendingDelete(c)}>
                       <IconTrash className="size-4" />
                     </Button>
@@ -106,7 +106,7 @@ export function AiMcpClientPage() {
                 <CardField label={t('最近使用')}>{c.last_used_time ? formatDateTime(c.last_used_time) : t('从未使用')}</CardField>
               </CardFields>
 
-              <Can perm="ai:mcp:edit">
+              <Can perm="mcp:client:edit">
                 <div>
                   <Button size="sm" variant="outline" onClick={() => setPendingRotate(c)}>
                     <IconRefresh className="size-4" />
@@ -117,7 +117,7 @@ export function AiMcpClientPage() {
             </ResourceCard>
           ))}
 
-          <Can perm="ai:mcp:add">
+          <Can perm="mcp:client:add">
             <AddCard
               label={t('新建凭据')}
               onClick={() => openSheet(null)}

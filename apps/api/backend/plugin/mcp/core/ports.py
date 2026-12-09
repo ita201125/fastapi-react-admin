@@ -50,7 +50,7 @@ class ToolSpec:
 
     handler: Callable[..., Awaitable[Any]]
     domain: str
-    """所属工具域，对应 `AI_TOOL_DOMAINS`。整域可开关。"""
+    """所属工具域，对应 `MCP_TOOL_DOMAINS`。整域可开关。"""
 
     perm: str | None = None
     """权限码。`None` = 不要求业务权限（仅限**不读业务数据**的工具，如健康检查）。"""
@@ -110,7 +110,8 @@ class RunContext:
     """
 
     user: Any
-    conversation_id: int
+    conversation_id: int | None
+    """网页对话的会话 ID；MCP 等没有会话的入口是 `None`（#521 之前用 0 占位）"""
     db: AsyncSession
     provider: Any
     max_tool_rounds: int = 5

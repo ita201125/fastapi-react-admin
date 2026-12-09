@@ -23,8 +23,9 @@ from backend.plugin.mcp.core.events import AgentEvent, DoneEvent, ErrorEvent, To
 from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
 from backend.plugin.mcp.core.registry import get_tool
 
-Settled = Callable[[int, str, str, str | None], Awaitable[None]]
-"""(conversation_id, token, 'done' | 'failed', detail) —— 工具已经执行完、事务已经提交 / 回滚之后调"""
+Settled = Callable[[int | None, str, str, str | None], Awaitable[None]]
+"""(conversation_id, token, 'done' | 'failed', detail) —— 工具已经执行完、事务已经提交 / 回滚之后调。
+MCP 发起的没有会话，`conversation_id` 是 `None`"""
 
 _settled_hooks: list[Settled] = []
 
@@ -36,7 +37,7 @@ def on_settled(hook: Settled) -> Settled:
     return hook
 
 
-async def _settle(conversation_id: int, token: str, outcome: str, detail: str | None) -> None:
+async def _settle(conversation_id: int | None, token: str, outcome: str, detail: str | None) -> None:
     for hook in _settled_hooks:
         try:
             await hook(conversation_id, token, outcome, detail)
@@ -54,7 +55,7 @@ def sse(event: AgentEvent) -> str:
 
 
 def _key(token: str) -> str:
-    return f'{settings.AI_CONFIRM_REDIS_PREFIX}:{token}'
+    return f'{settings.MCP_CONFIRM_REDIS_PREFIX}:{token}'
 
 
 async def confirm_stream(*, user: Any, token: str) -> AsyncIterator[str]:
@@ -95,7 +96,9 @@ async def confirm_stream(*, user: Any, token: str) -> AsyncIterator[str]:
         return
 
     async with async_db_session() as db:
-        conversation_id = int(staged['conversation_id'])
+        # 升级前 MCP 发的令牌里存的是 '0'（#521 之前用 0 占位），一并当成没有会话
+        raw_conversation = staged.get('conversation_id')
+        conversation_id = int(raw_conversation) if raw_conversation not in {None, '', '0'} else None
         # channel 原样带回：MCP 发起、网页确认的写操作，审计里仍记作 `mcp:<client>`
         ctx = RunContext(
             user=user,
