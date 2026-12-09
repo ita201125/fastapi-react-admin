@@ -9,8 +9,8 @@
 | | |
 |---|---|
 | 地址 | `POST {后端}/api/v1/mcp`（1.2 及以前是 `/api/v1/ai/mcp`，并存到 2.0） |
-| 凭据 | 「MCP 接入 → MCP 凭据」页里发（`Authorization: Bearer <令牌>`，令牌只在发的那一刻显示一次） |
-| 代表谁 | 请求头 `X-Acting-User: <本系统用户名>`，必须在凭据的「可代表的用户」里；默认不能代表超级管理员 |
+| 凭据（二选一） | **委托 JWT**（推荐给中枢，见下面「委托 JWT」）：中枢代表当前登录的人现场签短时令牌，`Authorization: Bearer <JWT>`<br>**M2M 凭据**（服务账号 / 无人值守）：「MCP 接入 → MCP 凭据」页里发（`Authorization: Bearer <令牌>`，令牌只在发的那一刻显示一次） |
+| 代表谁 | 委托 JWT：令牌里的 `sub`（本系统用户名）<br>M2M 凭据：请求头 `X-Acting-User: <本系统用户名>`，必须在凭据的「可代表的用户」里<br>两种都默认不能代表超级管理员 |
 | 开关 | `.env` 里 `MCP_ENABLED=true`（旧键 `AI_MCP_ENABLED` 照样认，到 2.0） |
 
 `.env` 里能改的（默认值在 `backend/core/conf.py`，**不要**写进 `plugin.toml`，见分册「兼容层」）：
@@ -22,19 +22,55 @@
 | `MCP_TOOL_DOMAINS` | `["system","role","dept","menu","user","log","workflow"]` | 开放的工具域 |
 | `MCP_WEB_BASE_URL` | `http://localhost:8888` | 前端地址，写操作的确认链接拼在它后面 |
 | `MCP_CONFIRM_TOKEN_EXPIRE_SECONDS` | `300` | 确认链接多久失效 |
+| `MCP_DELEGATION_ISSUERS` | `{}` | 认哪些中枢签的委托 JWT（键 = `iss`），空 = 只认 M2M 凭据。见「委托 JWT」 |
+| `MCP_DELEGATION_AUDIENCE` | `fastapi-react-admin` | 委托 JWT 的 `aud` 必须等于它 |
+| `MCP_DELEGATION_MAX_TTL_SECONDS` | `300` | 委托 JWT 的 `exp - iat` 上限，签得再长也拒 |
 
 服务端在 `initialize` 里给出 `instructions`（这是哪个系统、以谁的身份、写操作怎么确认），中枢同时接好几个系统时靠它分清「部门」「角色」是哪家的。
 
 ## 身份与权限
 
-- 每次调用都以 `X-Acting-User` 那个用户的身份执行：工具清单只列他有权限的（`tools/list` 因人而异），数据按他的数据范围过滤，
+- 每次调用都以被代表的那个用户（委托 JWT 的 `sub` / M2M 的 `X-Acting-User`）的身份执行：工具清单只列他有权限的（`tools/list` 因人而异），数据按他的数据范围过滤，
   账号 / 部门 / 角色停用了就代表不了
 - 凭据上还能再收窄（工具白名单、是否允许写）；凭据只能收窄，不能越过被代表的人本身的权限
-- 每次调用都落审计（`ai_tool_invocation`，入口记成 `mcp:<凭据标识>`），被拒绝的也记，「MCP 接入 → 调用日志」里看
+- 每次调用都落审计（`ai_tool_invocation`，入口记成 `mcp:delegated:<签发方>` 或 `mcp:<凭据标识>`），被拒绝的也记，「MCP 接入 → 调用日志」里看
+
+## 委托 JWT（中枢代表当前登录的人）
+
+中枢在每次调 MCP 之前，用和本系统约定的共享密钥签一张短时 JWT（HS256）：
+
+```json
+{"iss": "yuxi", "aud": "fastapi-react-admin", "sub": "zhangsan", "iat": 1765000000, "exp": 1765000300}
+```
+
+| 声明 | 要求 |
+|---|---|
+| `iss` | 必须是 `MCP_DELEGATION_ISSUERS` 里登记的签发方；用它的密钥验签，算法只认登记的那一个（不看令牌头里的 `alg`） |
+| `aud` | 等于 `MCP_DELEGATION_AUDIENCE` |
+| `iat` / `exp` | 都要有；`exp - iat` 不超过 `MCP_DELEGATION_MAX_TTL_SECONDS`（默认 5 分钟）；容许 30 秒时钟偏差 |
+| `sub` | **本系统的用户名**。对不上直接 401，不会自动建用户；账号 / 部门 / 角色停用了同样 401 |
+
+签发方登记（`.env`，JSON；密钥至少 32 字节）：
+
+```bash
+MCP_DELEGATION_ISSUERS='{"yuxi": {"secret": "<至少 32 字节的随机串>"}}'
+```
+
+每个签发方还能配 `allow_superuser`（默认 `false`）、`allow_write`（默认 `false`，开了也只是预演 + 确认链接）、
+`tools`（工具白名单，只能收窄）、`rate_per_minute`（按签发方计，不按被代表的人）。签发方名称会进审计（`mcp:delegated:<iss>`），不超过 50 个字符。
+
+带了委托 JWT 就不需要 `X-Acting-User`；带了的话必须和 `sub` 一致，不一致是 400。
+
+> ⚠️ **两边的用户名靠人工对齐。** 现在没有统一登录，中枢里的账号名必须和本系统的用户名一模一样。
+> 中枢里改了名、或者两边恰好有一个同名的不同人，**就会代表错人** —— 这边无从察觉，审计里记的也是被代表的那个人。
+> 接入前把两边的账号对一遍；中枢那边不要允许用户自己改登录名。以后上统一登录时改成按 `iss + sub`（IdP 的用户标识）对应。
+>
+> 共享密钥泄露 = 能代表任何非超管用户。密钥只放在中枢的服务端配置里，按密钥轮换的节奏换：
+> 在 `MCP_DELEGATION_ISSUERS` 里先加一个新名字的签发方、中枢切过去，再删旧的。
 
 ## 写操作：只能发起，本人确认才执行
 
-凭据开了「允许写操作」，写工具才会出现在清单里。调用写工具**不会立刻执行**：返回一段预演和一个确认链接
+凭据（或签发方）开了「允许写操作」，写工具才会出现在清单里。调用写工具**不会立刻执行**：返回一段预演和一个确认链接
 （`{MCP_WEB_BASE_URL}/mcp/confirm?token=cf_…`，旧的 `/ai/confirm?token=…` 也能打开）。中枢要把链接交给被代表的那个人，
 他登录本系统网页、看过预演、点确认，才真正执行。链接只给他本人用（别人打开是 403，看不到内容）、只能用一次、过期作废。
 确认只要登录，不要额外的权限码；执行时照样按他的权限重新判。

@@ -8,7 +8,7 @@
 
 **开箱即用的中后台底座 · FastAPI + React 19 + shadcn/ui**
 
-权限细到数据行 · 多页签真保状态 · 飞书式审批 · 不越权的 AI 助手 · S3 存储与断点续传 · Web / 桌面 / 移动三端
+权限细到数据行 · 多页签真保状态 · 飞书式审批 · 不越权的 MCP 接入 · S3 存储与断点续传 · Web / 桌面 / 移动三端
 
 [在线演示](https://fra.wubunan.com/sign-in) · [文档](https://yile2020.github.io/fastapi-react-admin/) · [DeepWiki 项目解析](https://deepwiki.com/yile2020/fastapi-react-admin) · [快速开始](#快速开始) · [功能一览](#功能一览) · [更新记录](https://github.com/yile2020/fastapi-react-admin/releases)
 
@@ -78,7 +78,7 @@ AI 改代码很快，所以每一处改动都得有东西兜底：
 - **测试兜底** —— 1600+ 条测试连真实数据库、跑真实浏览器，不用 mock；CI 每次全量跑，[E2E 报告](https://yile2020.github.io/fastapi-react-admin/e2e/)公开
 - **类型兜底** —— 前后端契约由 OpenAPI 生成；移动端的请求全部从它推断类型，接口改了而页面没跟上，类型检查直接报错（网页端还在迁移，请求的返回类型目前在各调用点手写）
 - **规矩写给 AI 看** —— 50 多份按目录拆分的 `CLAUDE.md` / `AGENTS.md` 记着实测踩过的坑，编码助手改到哪个目录，就读到哪一份
-- **后端就在 AI 生态里** —— Python + FastAPI，内置的 AI 助手基于 pydantic-ai
+- **后端就在 AI 生态里** —— Python + FastAPI；系统能力经 MCP 开放给外部 agent 中枢，审批里的 AI 预审走任意 OpenAI 兼容接口
 
 ## ✨ 为什么选它
 
@@ -87,8 +87,8 @@ AI 改代码很快，所以每一处改动都得有东西兜底：
 - **多页签切走不丢状态** —— 基于 React 19 的 `<Activity>`：填了一半的表单、翻到的页码、展开的树，切回来都还在；
   视图状态写进 URL，刷新也不丢
 - **审批流开箱即用** —— 飞书式表单设计器 + 流程树，或签 / 会签、退回、加签、拿回、超时自动处理都有
-- **AI 助手不会越权** —— 它能做的事 = 当前登录的人能做的事；写操作先预演、本人确认才执行，全程留审计。
-  外部系统还能通过 MCP 网关调用同一套能力
+- **MCP 接入不会越权** —— 外部 agent 中枢（Yuxi、LibreChat、Claude Desktop…）凭短时的委托 JWT 以当前登录的人的身份调工具，
+  能做的事 = 这个人能做的事；写操作只返回预演和确认链接，本人在网页上确认才执行，全程留审计
 - **大文件也好传** —— 本地盘或 S3 兼容存储，秒传、分片并发、刷新后断点续传，右下角一个上传浮窗看全部进度
 - **数据库三选一** —— PostgreSQL、SQL Server、MySQL，同一套代码
 - **不止网页** —— Electron 桌面端（三平台安装包 + 自动更新）和原生移动 App
@@ -104,7 +104,7 @@ AI 改代码很快，所以每一处改动都得有东西兜底：
 | **多页签** | Vue 靠 `keep-alive` 白送；React 侧大多没有，或者切走就丢状态 | React 19 **`<Activity>`**：已开的页签同时挂载，切走保留 DOM 与状态 |
 | **组件基座** | 多数还停在 shadcn 迁移前的 Radix 版本 | 已跟进 shadcn 现在的默认底座 **Base UI**（`@radix-ui` 零引用），附可直接抄代码的组件沙箱 |
 | **数据库** | 通常只支持一种 | **三选一**：PostgreSQL（默认）· SQL Server · MySQL |
-| **业务能力** | 用户 / 角色 / 菜单 | 另有审批流、AI 助手、开放接口、文件与存储、消息与定时任务 |
+| **业务能力** | 用户 / 角色 / 菜单 | 另有审批流、MCP 接入、开放接口、文件与存储、消息与定时任务 |
 | **测试** | 大多不带，带的也多停在组件单测 + mock | 后端 1400+ 条 + 前端 150+ 条端到端测试，**打真实依赖，不 mock** |
 
 ## 功能一览
@@ -117,7 +117,7 @@ AI 改代码很快，所以每一处改动都得有东西兜底：
 | **工作区** | 可编辑布局的工作台（卡片按权限出现 · 布局按人存服务端）· 多页签（固定 / 拖拽 / 重新加载）· 命令面板 ⌘K · 快捷键 · 功能引导 · 列表列显隐与拖拽排序（写进地址栏）· 主题色 / 圆角 / 页签外观 · 每人自己的时区 · 中英双语 |
 | **文件与存储** | 文件管理器 + 在线预览（pdf / docx / xlsx / 图片 / 压缩包）· 本地 + S3 兼容存储 · 预签名直连下载 · 回收站 · 秒传 · 分片上传与断点续传 · 可嵌进任何页面的附件面板 |
 | **审批流** | 表单设计器 · 流程树（审批 / 抄送 / 条件分支）· 同意 / 驳回 / 转交 / 退回 / 拿回 / 加签 · 超时提醒与自动处理 · 草稿 · 加急 · 离职交接 · AI 预审 / 帮填表单 / AI 审批节点 |
-| **AI 助手** | 整页对话 + 侧滑抽屉 · 受权限与数据范围约束的工具调用 · 写操作预演 + 确认 · 调用审计 · MCP 网关 |
+| **MCP 接入** | 把能力经 MCP 交给外部 agent 中枢 · 委托 JWT 代表当前登录的人 · 受权限与数据范围约束的工具调用 · 写操作预演 + 本人在网页确认 · 调用审计 |
 | **能力开放** | AK/SK 签名的开放接口 · scope / IP 白名单 / 防重放 / 限流 · 调用日志 · 增量同步 · Python / Node / Java SDK · Webhook 事件订阅（Standard Webhooks 签名 · 失败重试 · 投递记录 · 批量重发） |
 | **消息与通知** | 站内消息（实时推送）· 通知公告（富文本 + 附件 · 发布范围 · 定时发布 · 置顶 / 级别 / 有效期 · 登录后弹窗与必须确认 · 顶部横幅 · 登录页公告 · 阅读统计）· 通知渠道路由（邮件 / 短信 / 飞书·钉钉·企业微信群机器人 · 按事件配策略 · 投递记录）· 短信（阿里云 / 腾讯云） |
 | **定时任务** | 在线调度 · cron 预览 · 执行记录 |
@@ -130,7 +130,7 @@ AI 改代码很快，所以每一处改动都得有东西兜底：
 | | |
 |---|---|
 | **前端** | React 19 · TypeScript 6 · Vite 8 · TanStack Router / Query / Table v9 · Tailwind CSS 4 · shadcn/ui（Base UI）· zustand · Tiptap 3 · i18next |
-| **后端** | FastAPI · Pydantic 2 · SQLAlchemy 2（async）· Alembic · Redis · Celery · Socket.IO · Apache OpenDAL · pydantic-ai |
+| **后端** | FastAPI · Pydantic 2 · SQLAlchemy 2（async）· Alembic · Redis · Celery · Socket.IO · Apache OpenDAL · MCP |
 | **数据库** | PostgreSQL · SQL Server · MySQL |
 | **多端** | Electron 42 · Expo 57 / React Native 0.86 |
 | **工程** | pnpm + turbo 单仓 · uv · ruff · pytest · Playwright · GitHub Actions |

@@ -8,7 +8,7 @@
 
 **Kullanıma hazır kapsamlı bir yönetim paneli temeli · FastAPI + React 19 + shadcn/ui**
 
-Satır düzeyinde izinler · durumunu koruyan çoklu sekme · onay iş akışı · yetkisini aşamayan yapay zekâ asistanı · devam ettirilebilir yüklemelerle S3 depolama · web, masaüstü ve mobil
+Satır düzeyinde izinler · durumunu koruyan çoklu sekme · onay iş akışı · yapay zekâ ajanları için yetkisini aşamayan MCP erişimi · devam ettirilebilir yüklemelerle S3 depolama · web, masaüstü ve mobil
 
 [Canlı demo](https://fra.wubunan.com/sign-in) · [Belgeler](https://yile2020.github.io/fastapi-react-admin/en/) · [DeepWiki proje rehberi](https://deepwiki.com/yile2020/fastapi-react-admin) · [Hızlı başlangıç](#hızlı-başlangıç) · [Özellikler](#özellikler) · [Sürümler](https://github.com/yile2020/fastapi-react-admin/releases)
 
@@ -80,14 +80,14 @@ Yapay zekâ kodu hızlı değiştirir, bu nedenle her değişikliğin onu yakala
 - **Testler** — her CI çalıştırmasında gerçek bir veritabanına ve gerçek bir tarayıcıya karşı mock olmadan 1.600+ test; [E2E raporu](https://yile2020.github.io/fastapi-react-admin/e2e/) herkese açıktır
 - **Tipler** — ön uç/arka uç sözleşmesi OpenAPI'den üretilir; mobil her isteğin tiplerini buradan çıkarır, bu nedenle ekranların takip etmediği bir API değişikliği tip kontrolünde başarısız olur (web istemcisi hâlâ geçiş aşamasındadır ve çağrı noktaları şu anda yanıt tiplerini elle bildirmektedir)
 - **Yapay zekâ için yazılmış kurallar** — dizin başına 50+ `CLAUDE.md` / `AGENTS.md` dosyası testlerle bulunan tuzakları kaydeder; bir kodlama asistanı düzenlediği dizin için olanını okur
-- **Yapay zekâ ekosistemi içinde bir arka uç** — pydantic-ai üzerinde yerleşik yapay zekâ asistanıyla Python + FastAPI
+- **Yapay zekâ ekosistemi içinde bir arka uç** — Python + FastAPI; yetenekler MCP üzerinden harici bir ajan merkezine açılır, onaylardaki yapay zekâ ön incelemesi herhangi bir OpenAI uyumlu API ile çalışır
 
 ## ✨ Neden bu proje
 
 - **Hangi satırları gördüğünüze kadar inen izinler** — menü ve düğmelerin ötesinde veri kapsamları vardır: aynı kullanıcı tablosunda bir departman yöneticisi yalnızca kendi departmanını görür. Kurallar model sütunlarında yaşar ve bir kural yanlış yapılandırıldığında UI sizi uyarır
 - **Durumunu koruyan sekmeler** — React 19'un `<Activity>` bileşeni üzerine kuruludur: geri döndüğünüzde yarı doldurulmuş bir form, bulunduğunuz sayfa, genişletilmiş bir ağaç hâlâ oradadır; görünüm durumu URL'de yaşar, bu nedenle sayfa yenileme de onu kaybetmez
 - **Kutudan çıktığı gibi onay iş akışı** — veya-imza / birlikte-imza, geri gönderme, onaylayıcı ekleme, geri alma ve zaman aşımlarıyla Feishu tarzı bir form tasarımcısı ve akış ağacı
-- **Yetkisini aşamayan bir yapay zekâ asistanı** — tam olarak oturum açmış kullanıcının yapabildiklerini yapabilir; yazma eylemleri önizlenir ve yalnızca kullanıcı onayladıktan sonra çalışır ve her çağrı denetlenir. Haricî sistemler aynı araçlara bir MCP ağ geçidi üzerinden ulaşabilir
+- **Yetkisini aşamayan MCP erişimi** — harici bir ajan merkezi (Yuxi, LibreChat, Claude Desktop…) kısa ömürlü bir yetki devri JWT'siyle oturum açmış kullanıcı adına araç çağırır ve tam olarak o kullanıcının yapabildiklerini yapabilir; yazma eylemleri yalnızca bir önizleme ve bağlantı döndürür, kullanıcı web'de onayladıktan sonra çalışır ve her çağrı denetlenir
 - **Büyük dosyalar kontrol altında** — yerel disk veya S3 uyumlu depolama, hash ile anında yükleme, paralel parçalar, sayfa yenilendikten sonra devam etme ve devam eden her şey için tek bir yükleme tepsisi
 - **Veritabanınızı seçin** — PostgreSQL, SQL Server veya MySQL, aynı kod
 - **Tarayıcının ötesinde** — bir Electron masaüstü uygulaması (otomatik güncellemeli üç platform için yükleyiciler) ve yerel bir mobil uygulama
@@ -103,7 +103,7 @@ Yapay zekâ kodu hızlı değiştirir, bu nedenle her değişikliğin onu yakala
 | **Çoklu sekme** | Vue'nun `keep-alive` özelliğiyle ücretsizdir; çoğu React şablonunda yoktur veya sekme değiştirdiğinizde durumu kaybeder | React 19 **`<Activity>`**: açık sekmeler bağlı kalır, DOM ve durum geçişte korunur |
 | **Bileşen tabanı** | çoğu hâlâ shadcn'in eski Radix sürümündedir | hâlihazırda shadcn'in geçerli varsayılanı olan **Base UI** üzerindedir (sıfır `@radix-ui` içe aktarımı), ayrıca kod kopyalayabileceğiniz bir bileşen korumalı alanı sunar |
 | **Veritabanı** | genellikle yalnızca bir tane | **üçünden birini seçin**: PostgreSQL (varsayılan) · SQL Server · MySQL |
-| **İş özellikleri** | kullanıcılar / roller / menüler | ayrıca onay iş akışı, yapay zekâ asistanı, açık API, dosyalar ve depolama, mesajlaşma ve zamanlanmış işler |
+| **İş özellikleri** | kullanıcılar / roller / menüler | ayrıca onay iş akışı, MCP erişimi, açık API, dosyalar ve depolama, mesajlaşma ve zamanlanmış işler |
 | **Testler** | çoğunlukla yok veya mock'larla bileşen birim testleri | **mock olmadan gerçek bağımlılıklara karşı** 1.400+ arka uç + 150+ uçtan uca tarayıcı testi |
 
 ## Özellikler
@@ -116,7 +116,7 @@ Yapay zekâ kodu hızlı değiştirir, bu nedenle her değişikliğin onu yakala
 | **Çalışma alanı** | özelleştirilebilir kontrol paneli (kartlar izne göre görünür · düzen kullanıcı başına sunucuda saklanır) · çoklu sekme (sabitle / sürükle / yeniden yükle) · komut paleti ⌘K · kısayollar · rehberli tur · tema / köşe yarıçapı / sekme stili · kullanıcı başına saat dilimi · Çince ve İngilizce |
 | **Dosyalar ve depolama** | önizlemeli dosya yöneticisi (pdf / docx / xlsx / görseller / arşivler) · yerel + S3 uyumlu depolama · ön imzalı indirmeler · geri dönüşüm kutusu · anında yükleme · parçalı ve devam ettirilebilir yüklemeler · herhangi bir sayfa için ek paneli |
 | **Onay iş akışı** | form tasarımcısı · akış ağacı (onayla / bilgi / koşullu dallar) · onayla / reddet / aktar / geri gönder / geri al / onaylayıcı ekle · zaman aşımı hatırlatıcıları ve otomatik eylemler · taslaklar · acil · devir · yapay zekâ ön incelemesi / form doldurma / yapay zekâ onay düğümleri |
-| **Yapay zekâ asistanı** | tam sayfa sohbet + yan çekmece · izinlere ve veri kapsamlarına bağlı araç çağrıları · yazmalar için önizleme + onay · denetim günlüğü · MCP ağ geçidi |
+| **MCP erişimi** | yetenekleri MCP üzerinden harici bir ajan merkezine açma · oturum açmış kullanıcı adına yetki devri JWT'si · izinlere ve veri kapsamlarına bağlı araç çağrıları · yazmalar için önizleme + web'de onay · denetim günlüğü |
 | **Açık API** | AK/SK imzalı uç noktalar · kapsamlar / IP izin listesi / tekrar oynatma koruması / hız sınırları · çağrı günlükleri · artımlı senkronizasyon · Python / Node / Java SDK'ları · webhook abonelikleri (Standard Webhooks imzaları · yeniden denemeler · teslimat günlüğü · toplu yeniden gönderme) |
 | **Mesajlar ve bildirimler** | uygulama içi bildirimler (gerçek zamanlı) · duyurular (zengin metin + ekler · hedef kitleler · zamanlanmış yayınlama · sabitlenmiş / düzey / bitiş süresi · oturum açtıktan sonra onay gerektiren açılır pencere · üst afiş · oturum açma sayfası duyuruları · okuma istatistikleri) · bildirim yönlendirme (e-posta / SMS / Feishu · DingTalk · WeCom grup botları · olay başına politikalar · teslimat günlüğü) · SMS (Alibaba Cloud / Tencent Cloud) |
 | **Zamanlanmış işler** | çevrimiçi zamanlama · cron önizlemesi · çalıştırma geçmişi |
@@ -129,7 +129,7 @@ Yapay zekâ kodu hızlı değiştirir, bu nedenle her değişikliğin onu yakala
 | | |
 |---|---|
 | **Ön uç** | React 19 · TypeScript 6 · Vite 8 · TanStack Router / Query / Table v9 · Tailwind CSS 4 · shadcn/ui (Base UI) · zustand · Tiptap 3 · i18next |
-| **Arka uç** | FastAPI · Pydantic 2 · SQLAlchemy 2 (async) · Alembic · Redis · Celery · Socket.IO · Apache OpenDAL · pydantic-ai |
+| **Arka uç** | FastAPI · Pydantic 2 · SQLAlchemy 2 (async) · Alembic · Redis · Celery · Socket.IO · Apache OpenDAL · MCP |
 | **Veritabanları** | PostgreSQL · SQL Server · MySQL |
 | **İstemciler** | Electron 42 · Expo 57 / React Native 0.86 |
 | **Araçlar** | pnpm + turbo monorepo · uv · ruff · pytest · Playwright · GitHub Actions |

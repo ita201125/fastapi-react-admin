@@ -1,6 +1,9 @@
-"""MCP 网关的鉴权：M2M 凭据 + 外部系统声明的代理用户。
+"""MCP 网关的鉴权。两种凭证，按 Bearer 的形状分流：
 
-🔴 **代理用户是对方声明的，我们只能信到「这个凭据被允许代表谁」为止。** 所以：
+- **委托 JWT**（#516，三段、带点）：agent 中枢代表**当前登录的那个人**现场签的短时令牌，见 `_authenticate_delegated`
+- **M2M 凭据**（`fra_mcp_` 开头，不含点）+ `X-Acting-User`：服务账号 / 无人值守场景，下面这段说的都是它
+
+🔴 **M2M 的代理用户是对方声明的，我们只能信到「这个凭据被允许代表谁」为止。** 所以：
 
 - 每个外部系统一份凭据（`ai_mcp_client` 表，「AI 助手 → MCP 凭据」页里发），**只存 sha256**
 - 每份凭据带一张 `act_as` 白名单：只能代表名单里的用户（`"*"` = 任何普通用户）
@@ -17,19 +20,25 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+import jwt
+
 from pydantic import BaseModel
 
 from backend.common.enums import StatusType
 from backend.common.exception import errors
 from backend.common.security.data_scope import bypass_data_scope
 from backend.common.security.jwt import get_jwt_user
-from backend.core.conf import settings
+from backend.core.conf import MCP_DELEGATED_CHANNEL_PREFIX, McpDelegationIssuer, settings
 from backend.database.db import async_db_session
 from backend.database.redis import redis_client
 from backend.plugin.mcp.gateway.tokens import hash_token
 from backend.plugin.status import get_plugin_enable
 
 ACTING_USER_HEADER = 'x-acting-user'
+# 委托令牌 iat / exp 容许的时钟偏差（秒）。中枢和本系统不在一台机器上，差几秒很正常
+DELEGATION_LEEWAY_SECONDS = 30
+# `McpClient.id` 的前缀：channel 由 `mcp:<id>` 拼出来，正好是 `mcp:delegated:<iss>`
+_DELEGATED_ID_PREFIX = MCP_DELEGATED_CHANNEL_PREFIX.removeprefix('mcp:')
 
 
 class McpClient(BaseModel):
@@ -125,10 +134,15 @@ async def authenticate(headers: Any) -> McpPrincipal:
         raise McpAuthError(404, 'MCP 插件已停用')
 
     scheme, _, token = (headers.get('authorization') or '').partition(' ')
-    if scheme.lower() != 'bearer' or not token.strip():
+    token = token.strip()
+    if scheme.lower() != 'bearer' or not token:
         raise McpAuthError(401, '缺少凭据（Authorization: Bearer <token>）')
 
-    client = await _load_client(token.strip())
+    # M2M 令牌是 `fra_mcp_` + urlsafe base64，不会有点；JWT 恰好三段
+    if token.count('.') == 2:
+        return await _authenticate_delegated(token, headers)
+
+    client = await _load_client(token)
     if client is None:
         # 不区分「令牌不对」和「凭据已停用」：区分了就告诉了持有旧令牌的人「这把曾经有效」
         raise McpAuthError(401, '凭据无效')
@@ -147,3 +161,107 @@ async def authenticate(headers: Any) -> McpPrincipal:
         raise McpAuthError(403, '这个凭据不能代表超级管理员')
 
     return McpPrincipal(client=client, user=user)
+
+
+def delegation_issuer_problems() -> list[str]:
+    """签发方配置里 `tools` 白名单的问题（同 M2M 凭据保存时 `mcp_client_service._check` 的两条）。
+
+    - 拼错的工具名 → 那个工具对谁都永远不出现，看起来像「权限不够」
+    - 没开 `allow_write` 却放了写工具 → 入口只读，放进去也调不了，却让人以为能调
+
+    配置在 `.env` 里、没有「保存」那一步可以拦，所以启动时核一遍、打错误日志
+    （不拦启动：一个签发方配错不该把整个系统带下去）
+    """
+    from backend.plugin.mcp.core.registry import get_tool, load_builtin_tools
+
+    load_builtin_tools()
+    problems = []
+    for iss, issuer in settings.MCP_DELEGATION_ISSUERS.items():
+        names = issuer.tools or []
+        unknown = [name for name in names if get_tool(name) is None]
+        if unknown:
+            problems.append(f'签发方 {iss} 的 tools 里有不存在的工具：{"、".join(unknown)}')
+        mutating = [name for name in names if (tool := get_tool(name)) is not None and tool.mutating]
+        if mutating and not issuer.allow_write:
+            problems.append(f'签发方 {iss} 没开 allow_write，tools 里的写工具调不了：{"、".join(mutating)}')
+    return problems
+
+
+def _verification_key(issuer: McpDelegationIssuer) -> str:
+    """验签用的密钥。现在是 HS256 共享密钥；以后接 JWKS 只改这里（按 `kid` 取公钥）"""
+    return issuer.secret
+
+
+def _verify_delegation(token: str) -> tuple[str, McpDelegationIssuer, dict[str, Any]]:
+    """验签 + 校验声明，→ (签发方, 它的配置, 声明)。任何一步不过都是同一句 401。
+
+    🔴 一律只回「委托令牌无效」，不说是过期、签名错还是 aud 错：说清楚了就是在帮伪造的人调试
+    """
+    invalid = McpAuthError(401, '委托令牌无效')
+    try:
+        # 先不验签读出 iss，才知道用哪一份密钥 —— 读出来的东西只用来查表，查不到就拒
+        iss = jwt.decode(token, options={'verify_signature': False}).get('iss')
+    except jwt.PyJWTError:
+        raise invalid from None
+    issuer = settings.MCP_DELEGATION_ISSUERS.get(iss) if isinstance(iss, str) else None
+    if issuer is None:
+        raise invalid
+    try:
+        claims = jwt.decode(
+            token,
+            _verification_key(issuer),
+            # 🔴 算法钉死在签发方的配置上，不信令牌头里的 alg（`none` / 拿公钥当 HMAC 密钥那一类）
+            algorithms=[issuer.algorithm],
+            audience=settings.MCP_DELEGATION_AUDIENCE,
+            issuer=iss,
+            leeway=DELEGATION_LEEWAY_SECONDS,
+            options={'require': ['exp', 'iat', 'iss', 'aud', 'sub']},
+        )
+    except jwt.PyJWTError:
+        raise invalid from None
+    exp, iat = claims['exp'], claims['iat']
+    # 🔴 PyJWT 只看 `int(exp)` 转不转得过去：`"1796802330"` 这种数字字符串照样放行，下面一减就 TypeError → 500。
+    # RFC 7519 要求是 NumericDate（数），不是数就按无效令牌拒
+    if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in (exp, iat)):
+        raise invalid
+    # 🔴 有效期上限看的是签发方**签了多长**，不是「现在还剩多久」：一张签了一天的令牌，
+    # 在前 5 分钟里用也要拒 —— 否则签发方把有效期配长了，这边一点察觉都没有
+    if exp - iat > settings.MCP_DELEGATION_MAX_TTL_SECONDS:
+        raise invalid
+    return iss, issuer, claims
+
+
+async def _authenticate_delegated(token: str, headers: Any) -> McpPrincipal:
+    """委托 JWT：中枢替当前登录的人签的短时令牌（#516）。
+
+    - `sub` = **本系统的用户名**（暂无统一登录，两边账号名靠人工对齐 —— 风险见 `plugin/mcp/README.md`）。
+      对不上直接 401，**不自动建用户**
+    - 用户照样走 `get_jwt_user()`：停用账号 / 部门 / 角色全停用都代表不了
+    - 超管默认挡（签发方配置 `allow_superuser` 显式打开才行）
+    - 写操作和 M2M 一样只预演 + 网页确认：`server.py` 对两种凭证都置 `user_present=False`
+    """
+    iss, issuer, claims = _verify_delegation(token)
+    username = claims['sub'].strip()
+    # 委托令牌已经说了是谁，再带一个不一样的 X-Acting-User 多半是中枢那边接错了线 —— 不猜信哪个
+    declared = (headers.get(ACTING_USER_HEADER) or '').strip()
+    if declared and declared != username:
+        raise McpAuthError(400, f'{ACTING_USER_HEADER} 与委托令牌里的用户不一致')
+
+    user = await _resolve_user(username) if username else None
+    if user is None:
+        # 不存在和停用说同一句话：区分了就成了一个枚举用户名的口子
+        raise McpAuthError(401, '委托令牌里的用户在本系统中不存在或已停用')
+    if user.is_superuser and not issuer.allow_superuser:
+        raise McpAuthError(403, '委托令牌不能代表超级管理员')
+
+    return McpPrincipal(
+        client=McpClient(
+            id=f'{_DELEGATED_ID_PREFIX}{iss}',
+            act_as=[username],
+            allow_superuser=issuer.allow_superuser,
+            allow_write=issuer.allow_write,
+            tools=issuer.tools,
+            rate_per_minute=issuer.rate_per_minute,
+        ),
+        user=user,
+    )

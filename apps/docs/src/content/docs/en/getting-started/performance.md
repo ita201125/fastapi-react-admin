@@ -76,7 +76,7 @@ pnpm loadtest --base-url http://127.0.0.1:8088/api/v1 --username <ordinary-user>
 ## Limitations
 
 - **It isn't a production server benchmark.** Different hardware or a different database will give different numbers.
-- **Only read endpoints were tested.** Heavy operations such as export, import, AI chat and file upload weren't.
+- **Only read endpoints were tested.** Heavy operations such as export, import, AI pre-review and file upload weren't.
 - **The data is the seed data.** How fast list queries are on large tables depends on database configuration and indexes.
 - **No nginx or network in the path.** A real deployment adds reverse-proxy and network time.
 

@@ -1,6 +1,6 @@
 ---
 title: Feature overview
-description: Everything fastapi-react-admin ships with, by area — access control and data scopes, sign-in security, import/export, approvals, AI assistant, open API, files, messaging, operations and clients; which menu each lives in, which plugin provides it, and how much the mobile app covers.
+description: Everything fastapi-react-admin ships with, by area — access control and data scopes, sign-in security, import/export, approvals, MCP access, open API, files, messaging, operations and clients; which menu each lives in, which plugin provides it, and how much the mobile app covers.
 sidebar:
   order: 0
 ---
@@ -15,7 +15,7 @@ Everything below is on `main`. The table matches the Features table in the [READ
 | **Workspace** | customizable dashboard (cards appear by permission · layout saved per user on the server) · multi-tab (pin / drag / reload) · command palette ⌘K · shortcuts · guided tour · column visibility and drag-to-reorder (kept in the URL) · theme / radius / tab style · per-user time zone · Chinese & English | [Workspace](/en/features/workspace/) · [Multi-tab](/en/features/multi-tab/) |
 | **Files & storage** | file manager with previews (pdf / docx / xlsx / images / archives) · local + S3-compatible storage · pre-signed downloads · recycle bin · instant upload · chunked & resumable uploads · attachment panel for any page | [Files and storage](/en/features/file-storage/) |
 | **Approval workflow** | form designer · flow tree (approve / CC / conditional branches) · approve / reject / transfer / send back / take back / add approvers · timeout reminders and auto-actions · drafts · urgent · handover · AI pre-review / form filling / AI approval nodes | [Approval workflow](/en/features/approval-workflow/) |
-| **AI assistant** | full-page chat + side drawer · tool calls bound by permissions and data scopes · preview + confirm for writes · audit log · MCP gateway | [AI assistant](/en/features/ai-assistant/) |
+| **MCP access** | expose capabilities to an external agent hub over MCP · delegation JWT acting as the signed-in user · tool calls bound by permissions and data scopes · preview + confirm on the web for writes · audit log | [MCP access](/en/features/ai-assistant/) |
 | **Open API** | AK/SK-signed endpoints · scopes / IP allow-list / replay protection / rate limits · call logs · incremental sync · Python / Node / Java SDKs · webhook subscriptions (Standard Webhooks signatures · retries · delivery log · bulk resend) | [Open API](/en/features/open-api/) |
 | **Messages & notifications** | in-app notifications (real-time) · notices (rich text + attachments · audiences · scheduled publishing · pinned / level / expiry · pop-up after sign-in with required acknowledgement · top banner · sign-in page notices · read stats) · notification routing (email / SMS / Feishu · DingTalk · WeCom group bots · per-event policies · delivery log) · SMS (Alibaba Cloud / Tencent Cloud) | [Messages and notifications](/en/features/notifications/) |
 | **Scheduled jobs** | online scheduling · cron preview · run history | [Scheduled jobs](/en/features/scheduler/) |
@@ -39,7 +39,7 @@ The desktop app loads the web build directly, so **everything on the web is on t
 | Approval workflow | Approvals → Approval center / Workflow definitions / Instance monitor | `workflow` | To-dos, details, starting a request |
 | In-app messages · notices | Bell in the top bar · System → Notices | `notification` · `notice` | Readable, not real-time (refreshes on open or pull-down) |
 | Notification channels · SMS | Notifications → Notification policy / Delivery records · SMS → SMS configurations / SMS logs | `notification` · `sms` · `email` | None |
-| AI assistant | AI assistant | `ai` | None |
+| MCP access | MCP access → MCP credentials / Tool logs | `mcp` | None |
 | Open API | Open platform → Applications | `open` | None |
 | Scheduled jobs | Scheduler → Tasks / Task history | | None |
 | Config · dictionaries | System → Config · Dictionaries | `config` · `dict` | None |

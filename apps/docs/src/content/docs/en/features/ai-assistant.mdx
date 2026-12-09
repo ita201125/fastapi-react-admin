@@ -1,6 +1,6 @@
 ---
-title: AI assistant
-description: A chat assistant whose tool calls run as the signed-in user, with the same permissions and data scope, confirmed writes and every call audited.
+title: MCP access
+description: Expose the system to an external agent hub over MCP. The hub signs a delegation JWT and calls tools as the signed-in user, with the same permissions and data scope as the web UI; writes only start a request that the person confirms on the web, and every call is audited.
 sidebar:
   order: 4
 ---
@@ -8,96 +8,109 @@ sidebar:
 import DiagramFlow from '../../../../components/DiagramFlow.astro'
 import { flows } from '../../../../data/flows'
 
-The AI assistant is a chat interface (a full page, plus a side drawer you can open over any screen) that answers questions and performs admin tasks by calling registered backend tools. Every tool call runs as the signed-in user, inside that user's permission codes and row-level data scope. A write action is previewed first and only runs after the user clicks **Confirm**. Every call, including refused ones, is written to an audit table, and external systems can reach the same tools through an MCP gateway that applies the same checks.
+The system **has no built-in chat assistant**. Instead it exposes its capabilities over [MCP](https://modelcontextprotocol.io/) (Streamable HTTP, stateless) to an external agent hub such as Yuxi, LibreChat or Claude Desktop. Understanding the request, choosing which system to call and talking to people all happen in the hub; this side only gets things done *as a given user, within that user's permissions*. Every call runs as **the person being represented**: the hub can touch only what that person's permission codes and row-level data scope allow. A write returns a preview and a confirm link, and only runs after that person signs in to the web UI and confirms. Every call, including refused ones, is written to an audit table.
 
-This page first connects a model and has it read and then change some data, then shows the checks every tool call passes, then providers, tools, auditing, MCP and common problems.
+This page first connects a hub and has it read and then change some data, then shows the checks every tool call passes, then the two kinds of credential, tools, auditing, settings and common problems. The field-level reference an integrator needs (each tool's parameters and return shape) is the plugin's [`README.md`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/README.md).
+
+:::note[No web chat from 1.3.0]
+The full-page chat under "AI assistant → Chat", the side drawer in the top bar and "Model credentials" from 1.2 and earlier were removed in 1.3.0; chat history is not migrated. See [Upgrading](/en/reference/upgrade/#upgrading-to-130) for what to check. AI pre-review, form filling and one-sentence definitions in the approval workflow stay, and read `LLM_*` from `.env`; see [Approval workflow](/en/features/approval-workflow/).
+:::
 
 ## UI entry points
 
-| Screen | Path | What it is |
-|---|---|---|
-| **AI assistant → Chat** | `/ai/chat` | Full-page chat. The open conversation is kept in the URL (`?c=<id>`), so a refresh keeps it |
-| Robot icon in the top bar | — | Side drawer. It is non-modal, so the table underneath stays usable while you ask about it. `Esc` closes it, and its width is remembered per device |
-| **AI assistant → Model credentials** | `/ai/provider` | Model providers and their API keys |
-| **AI assistant → Tool logs** | `/ai/tool-log` | Audit of every tool call |
-| **AI assistant → MCP credentials** | `/ai/mcp-client` | Tokens for external systems |
+| Screen | Path | Who can use it | What it does |
+|---|---|---|---|
+| **MCP access → MCP credentials** | `/mcp/client` | `mcp:client:list` / `add` / `edit` / `del` | Issue M2M credentials to external systems: who they may represent, whether they may write, tool allowlist, rate limit |
+| **MCP access → Tool logs** | `/mcp/tool-log` | `mcp:log:list` | Audit of every tool call |
+| Confirm page (not in the menu) | `/mcp/confirm?token=cf_…` | Any signed-in user, but only the person being represented can open a given link | Review the preview of a write and confirm it |
 
-Both chat entry points share one hook ([`use-chat-session.ts`](https://github.com/yile2020/fastapi-react-admin/blob/main/packages/platform/src/pages/ai-chat/use-chat-session.ts)), and the drawer and the page can sit on different conversations. Chatting requires the `ai:chat:use` permission and a back-office (`is_staff`) account, because the chat endpoint is a POST behind the same RBAC check as every other write endpoint. The seed data deliberately gives the AI menus to no non-superuser role. Which roles get them is up to each deployment.
+The seed data deliberately gives these two menus to no non-superuser role; which roles get them is up to each deployment. The 1.2 addresses `/ai/mcp-client`, `/ai/tool-log` and `/ai/confirm?token=…` redirect to the new ones. The menus carry both the new and the old permission codes (`mcp:client:list,ai:mcp:list`) for desktop clients that have not upgraded yet; the backend checks only the new codes.
 
 :::note[Live demo]
-In the [demo](https://fra.wubunan.com/sign-in) (`admin` / `123456`), these pages are under **AI assistant**. Each deployment configures its own model key, so don't count on the demo chat answering. When no provider is configured, the chat shows an explicit "no model provider configured" error instead of failing silently.
+In the [demo](https://fra.wubunan.com/sign-in) (`admin` / `123456`), these pages are under **MCP access**. The gateway is off by default, so it may not be enabled on the demo.
 :::
 
 ## Quick start
 
-About ten minutes; you need a key for any OpenAI-compatible API (DeepSeek, Qwen, Zhipu or an internal gateway):
+Using a hub that can sign a token for the current user (such as Yuxi), about fifteen minutes:
 
-1. Set `AI_ENCRYPT_SECRET_KEY` in `.env` (`openssl rand -hex 32`) and restart the backend, or saving a provider is refused.
-2. Open **AI assistant → Model credentials**, create a provider: choose a type (the URL and model are prefilled), enter the API key, run *Test connectivity* to see the latency, and set it as default.
-3. Open **AI assistant → Chat** and ask "who am I": above the answer you see the tool it called (`system_whoami`), the permission code and the time taken.
-4. Then say "create a department called Test under head office": instead of doing it, it shows a confirm card with the preview; only clicking confirm creates it.
-5. Open **AI assistant → Tool logs**: both calls are there, one read and one write.
+1. In `.env`, turn the gateway on and register the hub (the secret must be at least 32 bytes; `openssl rand -hex 32` works), then restart the backend:
+
+   ```bash
+   MCP_ENABLED=true
+   MCP_DELEGATION_ISSUERS='{"yuxi": {"secret": "<random string, at least 32 bytes>"}}'
+   MCP_WEB_BASE_URL=https://admin.example.com   # confirm links for writes are built on this
+   ```
+
+2. In the hub, set the gateway URL `{backend}/api/v1/mcp` and the same secret. Before every call it signs a five-minute JWT (`iss` = `yuxi`, `aud` = `fastapi-react-admin`, `sub` = the signed-in person's username **in this system**) and sends it as `Authorization: Bearer <JWT>`.
+3. In the hub, as an ordinary back-office account (not a superuser; step 4 needs it to have `sys:dept:add` and be `is_staff`), ask "who am I": the hub calls `system_whoami`, which returns that person's department and roles in this system.
+4. Then ask it to "create a department called Test under head office". An issuer cannot write by default, so first add `"allow_write": true` to the JSON from step 1 and restart. The hub gets a preview and a confirm link instead of the department. Sign in to the web UI as that person, open the link and confirm; only then is it created.
+5. Open **MCP access → Tool logs**: the calls are there, with the entry point recorded as `mcp:delegated:yuxi`.
+
+If the hub cannot sign JWTs (an unattended script, a service account), use an M2M credential instead; see [Two kinds of credential](#two-kinds-of-credential).
 
 ## Processing order
 
-When the AI wants to call a tool, these checks run in order — the model itself decides none of them:
+When the hub wants to call a tool, these checks run in order. Neither the hub nor the model behind it decides any of them:
 
 <DiagramFlow {...flows.aiTool.en} />
 
-## Model providers
+## Two kinds of credential
 
-Every provider is called through the OpenAI-compatible `POST {base_url}/chat/completions` with streaming. The backend uses plain `httpx` and no vendor SDK ([`llm/client.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/ai/llm/client.py)). The provider type only pre-fills defaults:
-
-| Type | Default `base_url` | Default model |
+| | Delegation JWT (recommended for hubs) | M2M credential (service accounts, unattended) |
 |---|---|---|
-| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
-| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` |
-| Qwen (DashScope) | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
-| Zhipu GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` |
-| Custom / self-hosted gateway | — | — |
+| How it is issued | Register the issuer and shared secret in `MCP_DELEGATION_ISSUERS` in `.env` | On **MCP access → MCP credentials**. The `fra_mcp_…` token is shown once, when issued; only its SHA-256 is stored |
+| Headers | `Authorization: Bearer <JWT>` | `Authorization: Bearer fra_mcp_<token>` + `X-Acting-User: <username>` |
+| Who it represents | The JWT's `sub` (a username in this system) | `X-Acting-User`, which must be in the credential's `act_as` list; `*` = any ordinary user |
+| Superusers | Not by default; set `allow_superuser` on the issuer | Not by default; turn on `allow_superuser` on the credential |
+| Writes | Not by default; set `allow_write` on the issuer | Not by default; turn on `allow_write` on the credential |
+| Entry point in the audit | `mcp:delegated:<issuer>` | `mcp:<credential id>` |
 
-For each provider you also set a timeout (1–600 s, default 120), whether to verify TLS (turn it off for an internal gateway with a self-signed certificate) and whether to go through the system proxy. Chat uses the provider marked as default, or any enabled one if none is. **Test connection** sends one short message over the same `/chat/completions` path and reports the latency once the first frame arrives. Requests include OpenAI-style `tools` with `tool_choice: "auto"`, so the model behind the gateway must support function calling.
+Both can be narrowed further: a `tools` allowlist can only shrink the list and never goes beyond the represented person's own permissions, and `rate_per_minute` overrides the rate limit. A disabled account, department or set of roles cannot be represented; it is the same check as sign-in. Disabling, deleting or rotating a credential takes effect on the next request (looked up every time, never cached).
 
-API keys are AES-encrypted with `AI_ENCRYPT_SECRET_KEY` (64 hex characters, kept in `.env`). If that key is empty, saving a provider key fails with an explicit error. Nothing is stored in plaintext. API responses only ever contain a mask such as `sk-abc***xyz`, never the plaintext or the ciphertext.
+### Delegation JWT
 
-```toml
-# Defaults. AI_CONFIRM_* / AI_TOOL_DOMAINS / AI_MCP_* live in plugin/mcp/plugin.toml, the rest in plugin/ai/plugin.toml
-AI_AGENT_ENGINE = "native"            # or "pydantic_ai"; both go through the same dispatcher
-AI_CONFIRM_MUTATING_TOOLS = true      # false = write tools run without confirmation
-AI_CONFIRM_TOKEN_EXPIRE_SECONDS = 300
-AI_MAX_TOOL_ROUNDS = 5                # consecutive tool rounds allowed in one turn
-AI_CHAT_RATE_PER_MINUTE = 20          # messages per user per minute (per user, not per IP)
-AI_TOOL_DOMAINS = ["system", "role", "dept", "menu", "user", "log", "weather", "workflow"]
-AI_MCP_ENABLED = false
-```
+| Claim | Requirement |
+|---|---|
+| `iss` | Must be an issuer registered in `MCP_DELEGATION_ISSUERS`; the signature is checked with its secret, and only the registered algorithm (HS256) is accepted, whatever the token header's `alg` says |
+| `aud` | Equal to `MCP_DELEGATION_AUDIENCE` (default `fastapi-react-admin`) |
+| `iat` / `exp` | Both required; `exp - iat` must not exceed `MCP_DELEGATION_MAX_TTL_SECONDS` (default 300 seconds); 30 seconds of clock skew is allowed |
+| `sub` | A username in this system. No match is a 401; no user is created automatically |
 
-`native` is a hand-written OpenAI-compatible function-calling loop. `pydantic_ai` hands the tools to pydantic-ai as an external toolset that the framework itself cannot execute. According to the plugin notes, both engines produced the same tool-call sequence for the same prompts on an internal gateway running Qwen3-VL.
+With a delegation JWT, `X-Acting-User` is not needed; if it is sent, it must equal `sub`, otherwise the response is 400.
 
-## Permission boundaries
+:::danger[Usernames are matched by hand]
+There is no single sign-on yet, so an account name in the hub must be **exactly** the same as the username in this system. If someone is renamed in the hub, or the two sides happen to have different people with the same name, the hub **represents the wrong person**. This side cannot tell, and the audit records the person who was represented. Reconcile the accounts on both sides before connecting, and don't let users change their own login name in the hub.
 
-The model, and the engine that drives it, are treated as untrusted. They can only *propose* a tool call. A single module, [`core/dispatcher.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/dispatcher.py), decides whether the call runs, and it is the only layer of the plugin that cannot be swapped out:
-
-1. **The tool list is filtered before the model sees it.** A tool is listed only if the user holds its permission code. The rule is the same one the HTTP RBAC check uses (`user_has_perm` next to `rbac_verify` in [`rbac.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/common/security/rbac.py)). Write tools also require `is_staff`. Tools from disabled plugins, and from domains missing from `AI_TOOL_DOMAINS`, are left out.
-2. **Every call is checked again when it runs.** A hallucinated tool name, a permission removed mid-conversation, or a write sent through a read-only channel all end as `denied`, and the refusal is audited.
-3. **The data scope is set on every call.** Each tool runs inside `scoped_to_user(ctx.user)`, so queries through `DataScopedCRUD` return only the rows that user may see. The dispatcher doesn't rely on the JWT middleware having set this context, because non-JWT entry points such as MCP would otherwise run with no row filter. See [Data permissions](/en/features/data-permissions/).
-4. **Engines never hold anything executable.** An engine receives `ToolSchema` objects (name, description, JSON Schema, `mutating`), which are plain data with no handler. A guard test fails if code under `engines/` touches `.handler` or imports the tool registry.
-
-Superusers bypass permission codes and data scopes, so the seeded `admin` account sees every tool. Tool results are sent back to the model provider, so they are trimmed before they leave: results are cut at 4,000 characters, and `user_list` returns at most 30 rows without email or phone number.
-
-## Confirming writes
-
-12 of the 23 built-in tools change data. For each of them:
-
-1. The model proposes the call, and the dispatcher runs the tool's **preview** inside the user's data scope. Every write tool must have a preview; registering one without it raises `TypeError`. The preview runs the same service validation as the real write (for example `dept_service.check_update`), so the preview and the actual write always apply the same rules.
-2. If the preview fails (the department doesn't exist, it is outside your scope, a sibling already has that name…), no confirmation is offered. The reason goes back to the model, which tells the user.
-3. Otherwise a one-time token (`cf_…`) is stored in Redis for 300 seconds, along with the tool, arguments, user, preview text and source channel. The chat shows a confirmation card with the preview sentence.
-4. On **Confirm**, `POST /api/v1/ai/chat/tools/confirm` checks that the token belongs to the current user, claims it with an atomic Redis `DELETE`, and dispatches the call again with the full permission checks. The card is then replaced by the result, so it can't be clicked twice.
-
-The atomic claim fixed a real bug. Before the fix, five concurrent confirmations of one token ran the change five times. [`tests/test_ai_confirm.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/tests/test_ai_confirm.py) now checks that exactly one wins, against real Redis with a warmed connection pool.
-
-:::caution
-Setting `AI_CONFIRM_MUTATING_TOOLS = false` removes step 3, and writes then run as soon as the model asks for them. There are no delete tools at all: deletions can't be undone and cascade to child records, users and role grants.
+A leaked shared secret can represent any non-superuser. Keep it only in the hub's server-side configuration. To rotate it, add an issuer with a new name to `MCP_DELEGATION_ISSUERS`, switch the hub over, then remove the old one.
 :::
+
+### Rate limits
+
+M2M credentials are counted per credential, 120 per minute by default; delegation JWTs are counted per issuer, not per represented person. Over the limit returns 429 with `Retry-After`. Counting per IP would make everyone behind one hub share a single budget; counting per represented person would let a leaked credential rotate through people and keep getting fresh budget.
+
+## Permission boundary
+
+The hub and the model behind it are both treated as **untrusted callers**: they can only *ask* to call a tool. Whether it runs is decided in one place only, [`core/dispatcher.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/dispatcher.py):
+
+1. **The tool list depends on the person.** `tools/list` lists only tools whose permission code the represented person has, using the same check as HTTP RBAC (`user_has_perm`, next to `rbac_verify` in [`rbac.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/common/security/rbac.py)); write tools also require `is_staff` (except the approval tools, which follow the approval center's own rules). Tools from a disabled plugin, or from a domain not in `MCP_TOOL_DOMAINS`, don't appear either.
+2. **Checked again at execution.** An invented tool name, a permission revoked mid-way, or a write the credential doesn't allow is `denied` and audited.
+3. **Data scope is anchored on every call.** Each tool runs inside `scoped_to_user(ctx.user)`, so queries through `DataScopedCRUD` return only rows that person can see. The gateway doesn't go through the JWT middleware, and missing this would mean no row filter at all, so it doesn't rely on it. See [Data permissions](/en/features/data-permissions/).
+
+Superusers bypass permission codes and data scopes anyway, which is why neither kind of credential can represent one by default. Tool results go to the hub and on to its model, so they are trimmed first: anything over 4000 characters is truncated, and `user_list` returns at most 30 rows, without email or phone number.
+
+## Write confirmation
+
+12 of the 23 built-in tools change data. Each goes through these steps:
+
+1. The dispatcher runs the tool's **preview** inside the represented person's data scope. Write tools must have a preview; registering one without it raises `TypeError`. Preview and execution share the same service-layer validation (such as `dept_service.check_create` / `check_update`), so a preview never says yes where execution says no.
+2. If the preview fails (department not found, outside their scope, duplicate name…), no confirm link is issued and the reason goes back to the hub.
+3. If it passes, a one-time token (`cf_…`) is stored in Redis for 300 seconds along with the tool, arguments, user and preview text. The hub gets the preview and the link `{MCP_WEB_BASE_URL}/mcp/confirm?token=cf_…`.
+4. The represented person signs in, opens the link, reads the preview and confirms. The backend checks that the token belongs to the signed-in person (anyone else gets 403 and sees nothing), claims it with an atomic Redis `DELETE`, then dispatches again with the full permission check.
+
+Confirming **only needs a sign-in**, no extra permission code (1.2 required `ai:chat:use`); execution still re-checks that person's permissions. The atomic claim fixes a real bug: before it, five concurrent confirms of one token ran the change five times. [`test_ai_confirm.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/tests/test_ai_confirm.py) proves against real Redis that only one wins.
+
+This step deliberately doesn't use MCP elicitation (the client asking the user): the hub could answer on the user's behalf, and this side couldn't verify that the person clicked. There are also **no delete tools**: deletes are irreversible and cascade to children, users and role grants.
 
 ## Built-in tools
 
@@ -108,18 +121,25 @@ Setting `AI_CONFIRM_MUTATING_TOOLS = false` removes step 3, and writes then run 
 | dept | `dept_list` | `dept_create`, `dept_rename`, `dept_set_leader` |
 | role | `role_list` | `role_create`, `role_rename`, `role_set_status`, `role_update_menus` |
 | menu | `menu_list` | `menu_create`, `menu_set_status` |
-| log | `login_log_list`, `opera_log_list` | — |
-| weather | `weather_query` | — |
+| log | `login_log_list`, `opera_log_list`, `data_change_history` | — |
 | workflow | `wf_todo_list`, `wf_instance_detail` | `wf_approve`, `wf_reject`, `wf_transfer` |
 
-The workflow tools live in the workflow plugin ([`ai_tools.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/workflow/ai_tools.py)) and go through the same authorization function as the approval buttons. A user can approve from chat only what they could approve on the page. To add a tool, decorate an async function with `@ai_tool` in `plugin/ai/tools/` or in your own plugin's `ai_tools.py`. Both locations are discovered automatically ([`core/registry.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/registry.py)):
+Each tool's parameters, required permission code and return shape are in the [`README.md`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/README.md). Every ID is a **string** (a snowflake ID beyond JavaScript's safe integer range); pass it back as is. Tool names, parameter names and returned fields are only ever added, never removed or changed in meaning.
+
+The approval tools live in the workflow plugin's own [`ai_tools.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/workflow/ai_tools.py) and carry no permission code: whether someone can act is decided by the request itself (is it on their desk), through the same function as the approval center in the web UI.
+
+### Adding a tool
+
+Put an `@ai_tool` decorator on an async function in your own plugin's `ai_tools.py`; the MCP plugin discovers it ([`core/registry.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/registry.py)):
 
 ```python
+from backend.plugin.mcp.core.registry import ai_tool
+
 @ai_tool(
     name='dept_rename',
-    description='…',            # written for the model: when to use this tool
+    description='…',            # for the hub: when to use it. Say "the represented user", not "I / you"
     domain='dept',
-    perm='sys:dept:edit',       # an existing RBAC code, not a second permission model
+    perm='sys:dept:edit',       # reuse an existing RBAC code; no separate authorization model
     mutating=True,
     preview=_preview_rename,    # required when mutating=True
 )
@@ -127,120 +147,94 @@ async def dept_rename(db: AsyncSession, ctx: RunContext, dept_id: str, new_name:
     ...
 ```
 
-The JSON Schema the model sees is generated from the function signature. The `db` and `ctx` parameters are injected by the dispatcher and hidden from the model.
+The JSON Schema the hub sees is generated from the function signature. `db` and `ctx` are injected by the dispatcher and not exposed.
 
-## Audit records
+## Audit log
 
-Each call writes one row to `ai_tool_invocation`: user, conversation, tool name, status (success, failed, denied or pending confirmation), permission code, arguments redacted with the operation log's key list (`OPERA_LOG_REDACT_KEYS`), result summary, error, duration and channel (`mcp:<client_id>` for MCP calls).
+Every call writes one row to `ai_tool_invocation`: the represented user, tool name, status (success / failed / denied / pending confirmation), permission code, arguments (masked with the same `OPERA_LOG_REDACT_KEYS` as the operation log), result summary, error, duration and entry point (`mcp:delegated:<issuer>` or `mcp:<credential id>`).
 
-*Denied* is deliberately kept apart from *failed*. If someone keeps asking the AI to do things they aren't allowed to, those attempts show up on their own instead of being lost among ordinary errors.
-
-The audit insert runs inside a SAVEPOINT, so if it fails, only that one audit row is lost and the conversation carries on (measured in [`test_ai_audit.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/tests/test_ai_audit.py)). The log is under **AI assistant → Tool logs** (permission `ai:log:list`). In the chat itself, each answer shows its tool trace (tool, permission code, outcome, duration) above the text, and the trace is saved with the message.
-
-## MCP access
-
-`/api/v1/ai/mcp` speaks MCP Streamable HTTP (stateless, JSON responses). It is off by default: with `AI_MCP_ENABLED = false` it returns 404. The gateway doesn't execute anything itself. It lists tools through the same filter and runs calls through the same dispatcher, so permissions, data scope and audit work exactly as in the web chat. To issue a credential, go to **AI assistant → MCP credentials**. The `fra_mcp_…` token is shown once, and only its SHA-256 hash is stored.
-
-```http
-POST /api/v1/ai/mcp
-Authorization: Bearer fra_mcp_<token>
-X-Acting-User: <username>
-```
-
-The external system declares which user it is acting for, so the gateway trusts that claim only as far as the credential allows ([`gateway/auth.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/gateway/auth.py)):
-
-- **`act_as` allow-list:** the usernames this credential may act for (`*` means any non-superuser). Acting for a superuser requires `allow_superuser`.
-- **Same account checks as login:** a disabled account, department or role can't be acted for.
-- **Read-only by default:** with `allow_write` set, a write tool only runs its preview and returns a link, `AI_WEB_BASE_URL/ai/confirm?token=…`. The person being acted for must sign in to the web app and click Confirm there. Anyone else who opens the link gets 403.
-- **Optional `tools` allow-list:** it can only narrow what the user could already do.
-- **Rate limit per credential:** 120 requests per minute by default, answered with 429 and `Retry-After`. A per-IP limit would put every user of one external system in a single bucket. A per-user limit would let a leaked token get a fresh quota by switching identities.
-
-Disabling, deleting or regenerating a credential takes effect on the next request, because nothing is cached. Disabling the AI plugin closes the gateway. The plugin notes record a test run against a real uvicorn server with the official `mcp` Python client: a STAFF account was refused `dept_list`, a user outside the allow-list got 403 at the HTTP layer, four calls left four audit rows tagged `mcp:e2e`, and with a quota of 5, seven requests returned 5 × 200 and 2 × 429 (`Retry-After: 60`).
+*Denied* and *failed* are **kept apart on purpose**: someone repeatedly asking the hub to do things they aren't allowed to do should be findable on its own, not buried in ordinary errors. The audit insert runs in a SAVEPOINT, so a failed insert loses only that audit row and the call still completes ([`test_ai_audit.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/tests/test_ai_audit.py)).
 
 ## Settings
 
-Permission codes per screen: chat `ai:chat:use` · model credentials `ai:provider:list` / `add` / `edit` / `del` · tool logs `ai:log:list` · MCP credentials `ai:mcp:list` / `add` / `edit` / `del`. The AI plugin has nothing on the Config page; everything below is set in `.env` (declared in the `[settings]` of `plugin/ai/plugin.toml` and `plugin/mcp/plugin.toml`), and the backend needs a restart after a change:
+The MCP plugin has nothing on the system settings page. Everything below is set in `.env`, with defaults in [`core/conf.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/core/conf.py) (**not in `plugin.toml`**); restart the backend after changing them:
 
-| Key | Default | Notes |
+| Key | Default | Meaning |
 |---|---|---|
-| `AI_ENCRYPT_SECRET_KEY` | empty | Encrypts provider API keys at rest; empty = keys cannot be saved, nothing is stored in plain text |
-| `AI_AGENT_ENGINE` | `native` | `native` (no extra dependencies) or `pydantic_ai`; permissions, confirmation and audit are the same either way |
-| `AI_CONFIRM_MUTATING_TOOLS` | `true` | Whether writes need the user's confirmation; off = the model's call executes immediately, use with care |
-| `AI_CONFIRM_TOKEN_EXPIRE_SECONDS` | `300` | Lifetime of a confirmation token |
-| `AI_MAX_TOOL_ROUNDS` | `5` | Tool-call rounds allowed per message |
-| `AI_CHAT_RATE_PER_MINUTE` | `20` | Messages per person per minute (per person, not per IP) |
-| `AI_TOOL_DOMAINS` | `system` · `role` · `dept` · `menu` · `user` · `log` · `weather` · `workflow` | Tool domains exposed to the AI; registered tools outside these never appear |
-| `AI_MCP_ENABLED` | `false` | Master switch for the MCP gateway |
-| `AI_MCP_RATE_PER_MINUTE` | `120` | Requests per minute per MCP credential (per credential) |
-| `AI_WEB_BASE_URL` | `http://localhost:8888` | Base URL for the confirmation link when MCP triggers a write; **set it to the real domain before going live** |
-| `AI_EXTERNAL_HTTP_TIMEOUT` · `AI_EXTERNAL_HTTP_USE_PROXY` | `15` · `true` | Timeout for external HTTP tools (such as weather), and whether to use the proxy configured in the environment |
+| `MCP_ENABLED` | `false` | Gateway switch; off returns 404 |
+| `MCP_RATE_PER_MINUTE` | `120` | Requests per minute per M2M credential or issuer (each can override it) |
+| `MCP_TOOL_DOMAINS` | `system` · `role` · `dept` · `menu` · `user` · `log` · `workflow` | Tool domains exposed |
+| `MCP_WEB_BASE_URL` | `http://localhost:8888` | Front-end URL the confirm links are built on; **set it to the real domain before going live** |
+| `MCP_CONFIRM_TOKEN_EXPIRE_SECONDS` | `300` | How long a confirm link stays valid |
+| `MCP_DELEGATION_ISSUERS` | `{}` | Which hubs' delegation JWTs are accepted (JSON, key = `iss`); empty = M2M credentials only |
+| `MCP_DELEGATION_AUDIENCE` | `fastapi-react-admin` | A delegation JWT's `aud` must equal this |
+| `MCP_DELEGATION_MAX_TTL_SECONDS` | `300` | Upper bound on a delegation JWT's `exp - iat`; longer tokens are rejected |
 
-## Troubleshooting
+The 1.2 key names (`AI_MCP_ENABLED`, `AI_MCP_RATE_PER_MINUTE`, `AI_TOOL_DOMAINS`, `AI_WEB_BASE_URL`, `AI_CONFIRM_TOKEN_EXPIRE_SECONDS`, `AI_CONFIRM_REDIS_PREFIX`) are still read when the new key isn't set, with a warning at startup; they go in 2.0. The full mapping is in [Upgrading](/en/reference/upgrade/#upgrading-to-130).
 
-The messages below are Chinese-only for now; the quoted text is what appears.
+## Common problems
 
-### No model provider
+### Gateway returns 404
 
-Symptom: `还没有配置可用的模型供应商，请先到「模型密钥管理」里添加一个` (no usable model provider yet).
+Symptom: `MCP 网关未开启` or `MCP 插件已停用`
 
-Fix: add a provider as in [quick start](#quick-start) step 2 and make sure it's enabled.
+Fix: set `MCP_ENABLED=true` in `.env` and restart; check in plugin management that the `mcp` plugin is enabled. Disabling the `mcp` plugin closes the gateway ([`test_ai_mcp.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/tests/test_ai_mcp.py)).
 
-### Saving a provider is refused
+### Delegation token rejected
 
-Symptom: `未配置 AI_ENCRYPT_SECRET_KEY，无法安全保存模型密钥。` (key not configured).
+Symptom: `委托令牌无效` or `委托令牌里的用户在本系统中不存在或已停用`
 
-Fix: generate one with `openssl rand -hex 32`, put it in `AI_ENCRYPT_SECRET_KEY` in `apps/api/backend/.env` and restart. API keys are stored encrypted; without the key nothing is stored.
+Fix:
 
-### Connectivity test fails
+1. Check that `iss` is in `MCP_DELEGATION_ISSUERS`, both sides use the same secret, and `aud` equals `MCP_DELEGATION_AUDIENCE`.
+2. Check that `exp - iat` doesn't exceed `MCP_DELEGATION_MAX_TTL_SECONDS` and the two servers' clocks are within 30 seconds.
+3. Search user management in this system for the `sub` username: the hub's account name must match exactly (check carefully if the hub turns Chinese names into pinyin), and the account, department and roles must be enabled.
 
-| Symptom | Check first |
-|---|---|
-| `SSLCertVerificationError` | The internal gateway uses a self-signed certificate: turn off TLS verification on the provider |
-| Fails only after the full timeout | The system-proxy switch is the wrong way round: on where public services need a proxy, usually off for an internal gateway |
-| Connects, but never calls tools | The model behind the gateway doesn't support function calling; pick one that does |
+### Can't represent someone
 
-### AI says it can't
+Symptom: `这个凭据不能代表该用户` or `委托令牌不能代表超级管理员`
 
-Usually it **can't see** that tool at all: you lack its permission code, its domain isn't in `AI_TOOL_DOMAINS`, or the plugin providing it is disabled. Superusers see every tool. Deletions were deliberately never made into tools.
+Fix: for an M2M credential, add the username to its `act_as` list. To represent a superuser, the credential or issuer must explicitly turn on `allow_superuser`.
 
-### Confirm card no longer works
+### Hub says it can't
 
-Symptom: `确认已过期，请重新发起这个操作` (confirmation expired).
+The represented person most likely **can't see** the tool: they lack the permission code; its domain isn't in `MCP_TOOL_DOMAINS`; the plugin providing it is disabled; or the credential or issuer hasn't turned on `allow_write`, or left the tool out of its `tools` allowlist. Deletes are deliberately not tools.
 
-Confirm tokens last 300 seconds and work once. If it timed out or was already used, ask the AI to start the action again.
+### Confirm link won't open
 
-### Rate limited
+Symptom: `确认已过期或已经处理过，请重新发起这个操作` or `这个确认不属于当前登录的用户`
 
-Each person can send 20 messages a minute (`AI_CHAT_RATE_PER_MINUTE`), counted per user rather than per IP. Wait a moment and send again.
+A confirm token is valid for 300 seconds, can be used once, and only the represented person can open it. If it expired or was already used, have the hub start the action again; if you're signed in as someone else, sign in as the represented person.
 
 ## Limitations
 
-- It has no delete tools. There is also no "rename menu" tool: menu titles are translated per language, so a rename would appear to succeed but leave the English UI unchanged.
-- A preview is a one-sentence description, not a field-by-field diff.
-- At most `AI_MAX_TOOL_ROUNDS` (5) rounds of tool calls run per message. The native engine doesn't compress context for long sessions.
-- MCP write confirmations always happen on the web page and are never answered by the MCP client.
+- Usernames on the two sides are matched by hand; there is no single sign-on. When there is, matching will move to `iss + sub` (the IdP's user identifier).
+- No delete tools. No "rename menu" either: menu titles are translated per language, so such a tool would report success while the English UI stayed the same.
+- The preview is a one-line description, not a field-level diff.
+- Writes are confirmed only on the web, never answered by the MCP client; the hub has to get the link to the person.
+- This system no longer has a chat UI. To talk to an AI from the web, use the hub's own interface.
 
 ## Tests
 
-Backend tests run against a real test database and Redis. The counts below are `def test_` functions; parametrized cases add more.
+Backend tests run against a real test database and real Redis, all under [`plugin/mcp/tests/`](https://github.com/yile2020/fastapi-react-admin/tree/main/apps/api/backend/plugin/mcp/tests). Counts are `def test_` functions; parametrization makes more cases.
 
-| File | Tests | Covers |
+| File | Count | Covers |
 |---|---|---|
-| `test_ai_security.py` | 28 | permission parity, data-scope anchoring, engines without executables, secrets kept out of responses, stream parsing |
-| `test_ai_mcp.py` / `test_ai_mcp_clients.py` | 21 / 8 | gateway auth, `act_as`, read-only, rate limit, credential lifecycle |
-| `test_ai_write_tools.py` / `test_ai_role_menu_tools.py` | 11 / 10 | writes read back from the database, users with a restricted scope |
-| `test_ai_pydantic_engine.py` | 10 | the second engine, same event sequence as `native` |
-| `test_ai_confirm.py` · `test_ai_audit.py` · `test_ai_chat_limit.py` · `test_ai_read_tools.py` | 3 · 1 · 1 · 2 | token race, audit isolation, 429, every read tool executed |
-| `plugin/workflow/tests/test_ai_workflow_tools.py` | 12 | approve / reject / transfer from chat |
-
-For most of these guards, the plugin notes also record a mutation test: the check was removed and the matching test turned red. The Playwright specs `ai-chat-confirm.spec.ts` and `ai-chat-limit.spec.ts` stub the SSE responses with `page.route`, so CI never calls a model.
+| `test_mcp_delegation.py` | 19 | Delegation JWT: two people each see only their own department, audit records `mcp:delegated:<issuer>`, bad tokens and `alg: none` are 401, disabled people can't be represented, superusers need explicit permission, read-only by default, writes only return a preview and confirm link, per-issuer rate limit, settings validation |
+| `test_ai_mcp.py` / `test_ai_mcp_clients.py` | 23 / 8 | Gateway auth, `act_as`, read-only, rate limits, disabling the `mcp` plugin closes the gateway, credential lifecycle |
+| `test_ai_mcp_trust.py` | 9 | A non-superuser can't issue a credential that represents superusers, nor delete or rotate a superuser's credential |
+| `test_ai_security.py` | 19 | Same permission check as RBAC, data scope anchoring, secrets never in responses |
+| `test_ai_write_tools.py` / `test_ai_role_menu_tools.py` | 11 / 10 | Reads back from the database after each write; users with a limited data scope |
+| `test_ai_confirm.py` · `test_ai_audit.py` · `test_ai_read_tools.py` · `test_ai_data_change_tool.py` | 4 · 1 · 2 · 4 | Token race, audit isolation, every read tool actually run |
+| `test_mcp_settings.py` · `test_mcp_snapshot_clear.py` | 3 · 2 | Old setting keys still apply; user snapshots cleared after the permission-code rename |
+| `plugin/workflow/tests/test_ai_workflow_tools.py` | 12 | Approve / reject / transfer |
 
 ## Source code
 
-- [`plugin/mcp/core/dispatcher.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/dispatcher.py): permission filter, data scope, confirmation, audit
-- [`plugin/mcp/core/registry.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/registry.py): `@ai_tool`, schema generated from the signature, auto-discovery
-- [`plugin/ai/service/chat_service.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/ai/service/chat_service.py): SSE chat and the confirm flow
-- [`plugin/ai/engines/`](https://github.com/yile2020/fastapi-react-admin/tree/main/apps/api/backend/plugin/ai/engines) · [`plugin/mcp/tools/`](https://github.com/yile2020/fastapi-react-admin/tree/main/apps/api/backend/plugin/mcp/tools) · [`plugin/ai/mcp_gateway/`](https://github.com/yile2020/fastapi-react-admin/tree/main/apps/api/backend/plugin/mcp/gateway)
-- [`plugin/ai/plugin.toml`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/ai/plugin.toml) · [`plugin/mcp/plugin.toml`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/plugin.toml): all settings with comments
-- [`packages/platform/src/pages/ai-chat/`](https://github.com/yile2020/fastapi-react-admin/tree/main/packages/platform/src/pages/ai-chat): chat page, drawer, confirmation card
-- [`plugin/ai/AGENTS.md`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/ai/AGENTS.md): design notes and measured pitfalls (in Chinese)
+- [`plugin/mcp/README.md`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/README.md): integration reference, each tool's parameters and return shape
+- [`plugin/mcp/gateway/auth.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/gateway/auth.py): gateway authentication, delegation JWT and M2M credentials
+- [`plugin/mcp/core/dispatcher.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/dispatcher.py): permission filtering, data scope, write confirmation, auditing
+- [`plugin/mcp/core/registry.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/registry.py): `@ai_tool`, schema from the signature, auto-discovery
+- [`plugin/mcp/service/confirm_service.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/service/confirm_service.py) · [`plugin/mcp/tools/`](https://github.com/yile2020/fastapi-react-admin/tree/main/apps/api/backend/plugin/mcp/tools)
+- [`packages/platform/src/pages/mcp-confirm/`](https://github.com/yile2020/fastapi-react-admin/tree/main/packages/platform/src/pages/mcp-confirm): confirm page
+- [`plugin/mcp/AGENTS.md`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/AGENTS.md): design decisions and pitfalls found in testing

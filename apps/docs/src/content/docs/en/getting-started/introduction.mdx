@@ -9,7 +9,7 @@ import DiagramArchitecture from '../../../../components/DiagramArchitecture.astr
 import { architecture } from '../../../../data/architecture'
 
 
-fastapi-react-admin is an open-source (MIT) foundation for building admin and back-office systems: a FastAPI backend, a React 19 frontend on shadcn/ui, and the parts most internal systems end up needing — users, roles, departments, row-level data permissions, approvals, files, notifications, scheduled jobs and an AI assistant. You clone it and build your own business pages on top.
+fastapi-react-admin is an open-source (MIT) foundation for building admin and back-office systems: a FastAPI backend, a React 19 frontend on shadcn/ui, and the parts most internal systems end up needing — users, roles, departments, row-level data permissions, approvals, files, notifications, scheduled jobs, and an access layer that exposes all of it to an external agent hub over MCP. You clone it and build your own business pages on top.
 
 ## An AI-era admin base
 
@@ -54,7 +54,7 @@ Because AI changes code fast, and every change here has something to catch it:
 - **Tests.** An AI touching a dozen files at once is routine, and nobody can click through all of that by hand. 1,400+ backend pytest cases run against a real database and Redis, 150+ Playwright cases drive a real browser, no mocks, on every CI run; failing cases come with screenshots and video, and the [E2E report](https://yile2020.github.io/fastapi-react-admin/e2e/) is public.
 - **Types.** The frontend/backend contract is generated from the backend's OpenAPI schema (`packages/api/src/schema.d.ts`). Mobile infers every request's types from it, so an API change the screens didn't follow fails `pnpm typecheck`; the web client is still migrating, and its call sites currently declare response types by hand (see [Developer tools](/en/features/developer-tools/#frontendbackend-contract)).
 - **Rules written for AI.** 50+ per-directory `CLAUDE.md` / `AGENTS.md` files record pitfalls and hard rules found by testing; a coding assistant reads the one for whatever directory it edits.
-- **A backend inside the AI ecosystem.** Python + FastAPI, with the built-in AI assistant on pydantic-ai.
+- **A backend inside the AI ecosystem.** Python + FastAPI; the system's capabilities are exposed over MCP to an external agent hub, which calls them as the signed-in user and within that user's permissions; AI pre-review and form filling in approvals work with any OpenAI-compatible API.
 
 ## Intended audience
 
@@ -72,7 +72,7 @@ Because AI changes code fast, and every change here has something to catch it:
 | **Multi-tab** | free with Vue's `keep-alive`; most React templates don't have it, or lose state when you switch away | React 19 **`<Activity>`**: open tabs stay mounted, DOM and state survive switching |
 | **Component base** | most are still on shadcn's older Radix version | **Base UI**, shadcn's current default (zero `@radix-ui` imports), plus a component sandbox to copy code from |
 | **Database** | usually one | **pick one of three**: PostgreSQL (default) · SQL Server · MySQL |
-| **Business features** | users / roles / menus | plus approval workflow, AI assistant, open API, files & storage, messaging and scheduled jobs |
+| **Business features** | users / roles / menus | plus approval workflow, MCP access, open API, files & storage, messaging and scheduled jobs |
 | **Tests** | mostly none, or component unit tests with mocks | 1,400+ backend + 150+ end-to-end browser tests, **against real dependencies, no mocks** |
 
 ## Tech stack
@@ -80,7 +80,7 @@ Because AI changes code fast, and every change here has something to catch it:
 | | |
 |---|---|
 | **Frontend** | React 19 · TypeScript 6 · Vite 8 · TanStack Router / Query / Table v9 · Tailwind CSS 4 · shadcn/ui (Base UI) · zustand · Tiptap 3 · i18next |
-| **Backend** | FastAPI · Pydantic 2 · SQLAlchemy 2 (async) · Alembic · Redis · Celery · Socket.IO · Apache OpenDAL · pydantic-ai |
+| **Backend** | FastAPI · Pydantic 2 · SQLAlchemy 2 (async) · Alembic · Redis · Celery · Socket.IO · Apache OpenDAL · MCP |
 | **Databases** | PostgreSQL · SQL Server · MySQL |
 | **Clients** | Electron desktop app · Expo / React Native mobile app |
 | **Tooling** | pnpm + turbo monorepo · uv · ruff · pytest · Playwright · GitHub Actions |
@@ -95,7 +95,7 @@ Because AI changes code fast, and every change here has something to catch it:
 
 The backend started as a fork of [fastapi-best-architecture](https://github.com/fastapi-practices/fastapi_best_architecture) (FBA). The three-layer structure (`api → service → crud`), the plugin system and the RBAC / data-scope model come from FBA's design; FBA's copyright notice is kept in [`apps/api/LICENSE`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/LICENSE). SQL Server support is what this project added — upstream declined to merge it, so the fork is permanent and only takes upstream security fixes.
 
-The frontend, the desktop and mobile clients, and most business features (approvals, AI assistant, open API, file storage, notification routing) were written for this project.
+The frontend, the desktop and mobile clients, and most business features (approvals, MCP access, open API, file storage, notification routing) were written for this project.
 
 ## Next steps
 
