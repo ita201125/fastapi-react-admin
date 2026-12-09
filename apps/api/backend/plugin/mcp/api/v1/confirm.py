@@ -1,16 +1,19 @@
 """写操作的本人确认（#513 从 `plugin/ai/api/v1/chat.py` 搬来，路径没变：`/api/v1/ai/chat/tools/confirm`）。
 
-网页对话的确认卡片和 MCP 发起的确认链接（`AI_WEB_BASE_URL/ai/confirm?token=…`）都打这两条。
+网页对话的确认卡片和 MCP 发起的确认链接（`MCP_WEB_BASE_URL/ai/confirm?token=…`）都打这两条。
+
+🔴 **只要登录，不要权限码**（#521，原来要 `ai:chat:use`）：确认是本人批准一件「他自己本来就有权做」的事 ——
+令牌只给发起时被代表的那个人用（`confirm_stream` 先验归属），执行时 dispatcher 照样按他的权限码 / 数据范围 /
+`is_staff` 重新判。原来的权限码属于网页对话，#514 删对话之后没人有它，确认就永远点不了。
 """
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Path, Request
 from starlette.responses import StreamingResponse
 
 from backend.common.response.response_schema import ResponseSchemaModel, response_base
-from backend.common.security.permission import RequestPermission
-from backend.common.security.rbac import DependsRBAC
+from backend.common.security.jwt import DependsJwtAuth
 from backend.plugin.mcp.schema.tool import ConfirmToolParam
 from backend.plugin.mcp.service.confirm_service import confirm_stream, get_pending_confirm
 
@@ -28,7 +31,7 @@ _SSE_HEADERS = {
 @router.post(
     '',
     summary='确认执行一个变更类工具（SSE 流式）',
-    dependencies=[Depends(RequestPermission('ai:chat:use')), DependsRBAC],
+    dependencies=[DependsJwtAuth],
 )
 async def confirm_tool(request: Request, obj: ConfirmToolParam) -> StreamingResponse:
     return StreamingResponse(
@@ -41,8 +44,7 @@ async def confirm_tool(request: Request, obj: ConfirmToolParam) -> StreamingResp
 @router.get(
     '/{token}',
     summary='查看一个待确认的变更（只读，不消费令牌）',
-    # 和确认同一个权限：看得到却点不了确认，等于一个死胡同
-    dependencies=[Depends(RequestPermission('ai:chat:use')), DependsRBAC],
+    dependencies=[DependsJwtAuth],
 )
 async def get_pending(
     request: Request, token: Annotated[str, Path(description='确认令牌')]

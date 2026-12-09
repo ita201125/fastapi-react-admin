@@ -29,7 +29,7 @@ from backend.core.conf import settings
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.database.redis import RedisCli
 from backend.plugin.mcp.enums import ToolInvocationStatus
-from backend.plugin.mcp.hooks import MCP_PATH
+from backend.plugin.mcp.hooks import LEGACY_MCP_PATH, MCP_PATH
 from backend.plugin.mcp.model import AiMcpClient, AiToolInvocation
 
 _URL = MCP_PATH.removeprefix(settings.FASTAPI_API_V1_PATH)  # client 的 base_url 已带 /api/v1
@@ -73,7 +73,7 @@ def _create_client(client: TestClient, headers: dict[str, str], **cfg: Any) -> d
 @pytest.fixture
 def gateway(client: TestClient, token_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """打开网关、经管理接口建一份凭据（可代表任何人含超管）；返回一个改这份凭据配置的函数"""
-    monkeypatch.setattr(settings, 'AI_MCP_ENABLED', True)
+    monkeypatch.setattr(settings, 'MCP_ENABLED', True)
     _purge_clients()
     created = _create_client(client, token_headers, client_id=_CLIENT_ID, act_as=['*'], allow_superuser=True)
     _state.update(token=created['mcp_token'], pk=created['id'])
@@ -109,6 +109,7 @@ def _rpc(
     *,
     user: str | None = 'admin',
     token: str | None = None,
+    url: str = _URL,
 ) -> Any:
     token = _state.get('token', '') if token is None else token
     headers = {'Accept': 'application/json, text/event-stream'}
@@ -116,9 +117,7 @@ def _rpc(
         headers['Authorization'] = f'Bearer {token}'
     if user is not None:
         headers['X-Acting-User'] = user
-    return client.post(
-        _URL, headers=headers, json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}}
-    )
+    return client.post(url, headers=headers, json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}})
 
 
 def _tools(client: TestClient, **kwargs: Any) -> set[str]:
@@ -145,9 +144,20 @@ def _audit_rows(tool: str) -> list[tuple[int, str | None]]:
     return _run_db(_q)
 
 
+class TestBothPaths:
+    @pytest.mark.parametrize('path', [MCP_PATH, LEGACY_MCP_PATH])
+    def test_old_and_new_gateway_paths_both_serve(self, client: TestClient, gateway: Any, path: str) -> None:
+        """#521：网关搬到 `/api/v1/mcp`，`/api/v1/ai/mcp` 已经有外部系统接着，新旧并存到 2.0"""
+        gateway(act_as=['test'])
+        url = path.removeprefix(settings.FASTAPI_API_V1_PATH)
+        response = _rpc(client, 'tools/list', user='test', url=url)
+        assert response.status_code == 200, response.text
+        assert response.json()['result']['tools']
+
+
 class TestAuthentication:
     def test_disabled_gateway_is_404(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(settings, 'AI_MCP_ENABLED', False)
+        monkeypatch.setattr(settings, 'MCP_ENABLED', False)
         assert _rpc(client, 'tools/list').status_code == 404
 
     @pytest.mark.parametrize(
@@ -290,7 +300,7 @@ class TestRateLimit:
     def _two_clients(
         client: TestClient, headers: dict[str, str], monkeypatch: pytest.MonkeyPatch, rate: int
     ) -> tuple[str, str]:
-        monkeypatch.setattr(settings, 'AI_MCP_ENABLED', True)
+        monkeypatch.setattr(settings, 'MCP_ENABLED', True)
         a = _create_client(
             client, headers, client_id=f'rl-{uuid.uuid4().hex[:8]}', act_as=['test', 'lina'], rate_per_minute=rate
         )
@@ -417,7 +427,7 @@ class TestWriteViaWebConfirm:
                 token = f'cf_{uuid.uuid4().hex}'
                 payload = {'tool': 'dept_create', 'arguments': {}, 'user_id': '1', 'conversation_id': '0',
                            'channel': _CHANNEL, 'preview': '机密的预演内容'}  # fmt: skip
-                await redis.set(f'{settings.AI_CONFIRM_REDIS_PREFIX}:{token}', json.dumps(payload), ex=60)
+                await redis.set(f'{settings.MCP_CONFIRM_REDIS_PREFIX}:{token}', json.dumps(payload), ex=60)
                 return token
             finally:
                 await redis.aclose()
@@ -427,10 +437,30 @@ class TestWriteViaWebConfirm:
         assert body['code'] == 403, body
         assert '机密的预演内容' not in json.dumps(body, ensure_ascii=False)
 
-    def test_acting_user_without_ai_permission_gets_no_dead_link(self, client: TestClient, gateway: Any) -> None:
-        """被代表的人没有 ai:chat:use 就点不了网页确认 —— 不发一个永远点不了的链接"""
-        gateway(allow_write=True)
-        result = _call(client, 'dept_create', {'name': 'x', 'code': self._CODE}, user='test')
-        assert result['isError'] is True
-        assert 'ai:chat:use' in result['content'][0]['text']
-        assert '/ai/confirm' not in result['content'][0]['text']
+    @pytest.mark.parametrize('base', ['/mcp/confirm', '/ai/chat/tools/confirm'])
+    def test_the_represented_person_needs_no_extra_permission_to_confirm(self, client: TestClient, base: str) -> None:
+        """#521：确认只要登录 + 令牌是他的。原来要 `ai:chat:use`（网页对话的权限码），
+        没有它的人收到的是一条点不了的链接，
+        而 #514 删对话之后谁都没有它。新旧两个路径都要通（旧的给已经发出去的链接和旧前端）"""
+        login = client.post('/auth/login/swagger', params={'username': 'test', 'password': '123456'})
+        login.raise_for_status()
+        headers = {'Authorization': f'Bearer {login.json()["access_token"]}'}
+        me = client.get('/sys/users/me', headers=headers).json()['data']['id']
+
+        async def _stage() -> str:
+            redis = RedisCli()
+            try:
+                token = f'cf_{uuid.uuid4().hex}'
+                payload = {'tool': 'system_whoami', 'arguments': {}, 'user_id': str(me), 'conversation_id': None,
+                           'channel': _CHANNEL, 'preview': '查一下我是谁'}  # fmt: skip
+                await redis.set(f'{settings.MCP_CONFIRM_REDIS_PREFIX}:{token}', json.dumps(payload), ex=60)
+                return token
+            finally:
+                await redis.aclose()
+
+        token = asyncio.run(_stage())
+        pending = client.get(f'{base}/{token}', headers=headers).json()
+        assert pending['code'] == 200, pending
+        with client.stream('POST', base, headers=headers, json={'token': token}) as r:
+            frames = [json.loads(line[6:]) for line in r.iter_lines() if line.startswith('data: ')]
+        assert any(f['type'] == 'tool_result' and f['ok'] for f in frames), frames
