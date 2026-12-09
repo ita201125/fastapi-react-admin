@@ -44,3 +44,44 @@ MCP 显式置 `False`。🔴 **默认 `False`（fail-closed）**：以后加的�
 只判新值时，非超管能把超管发的 `act_as=["*"]` +
 `allow_superuser` 凭据 PUT 成「只代表自己范围内的人」—— 不提权，但那条集成被他改坏了；`delete` / `rotate` 一直是按旧值判的，只有 `update` 漏了。
 `test_ai_mcp_trust.py::test_non_superuser_cannot_downgrade_a_superuser_credential`：去掉旧值那一道就红。
+
+## 委托 JWT：中枢代表当前登录的人现场签（#516）
+
+M2M 凭据在中枢模式下 `act_as` 基本就是 `*`，泄露一份就能冒充任何普通用户。所以网关多认一种 Bearer：
+中枢签的短时 JWT，`sub` 是本系统用户名。按 Bearer 的**形状**分流（`auth.py: authenticate`）：三段带点的走 JWT，
+其余走 M2M —— M2M 令牌是 `fra_mcp_` + urlsafe base64，不会有点。
+
+| 闸 | 不做的后果 |
+|---|---|
+| 先不验签读 `iss`，**只用来查签发方表**，查不到就拒 | —— |
+| `algorithms=[issuer.algorithm]`，不信令牌头的 `alg` | `alg: none` / 换一种 HMAC 照样过 |
+| `aud` = `MCP_DELEGATION_AUDIENCE` | 中枢签给别的系统的令牌拿到这里也能用 |
+| 🔴 `exp - iat` 上限（看**签了多长**，不看还剩多久） | 签发方把有效期配成一天，这边一点察觉都没有；泄露一次就能代表那个人一天 |
+| `require` 带上 `exp` / `iat` | 不带 `exp` 的令牌永不过期；不带 `iat` 的令牌上限那道算不出来 |
+| `sub` 走 `_resolve_user` → `get_jwt_user()`，对不上 401、不建人 | 停用的人经中枢照样能被代表 |
+| 超管默认挡（签发方配 `allow_superuser`） | 中枢那边一个 admin 账号 = 本系统全部数据 |
+| `X-Acting-User` 带了就必须等于 `sub` | 中枢接错线时信哪个都是猜 |
+| channel 由 `McpClient.id = delegated:<iss>` 拼出 `mcp:delegated:<iss>` | 审计里分不出是凭据还是委托；凭据的 `client_id` 不许冒号，两者撞不上 |
+
+- 写操作同 M2M：`server.py` 对两种凭证都置 `user_present=False`，只预演 + 网页确认。令牌证明的是「中枢说他在」，不是他本人点过头
+- 限流按签发方计（`McpClient.id`），不按被代表的人 —— 同 M2M 那条理由
+- 签发方名会进 channel（列宽 64，前缀 14），所以 `Settings` 里限 50 个字符，启动时就拒；密钥 `min_length=32`
+
+🔴 **测 `allow_write` 要用一个自己有写权限的人。** 第一版只用普通用户断言「清单里没有 `dept_create`」——
+他本来就没有 `sys:dept:add`，变异「无视 `allow_write`」照样全绿。现在用 `allow_superuser` 的超管测，变异当场红。
+
+⚠️ 做数据范围的对照别用 `Dept.__dept_id__ == ${dept_id}`：它在 Dept 上刻意收紧成「什么都看不到」，两个人都拿到空集，
+「各自只看到自己的」恒假地相等 —— 第一版就这么写的，断言是 `set() == {...}` 红出来的。改成每个部门一个按 `code` 过滤的角色。
+
+🔴 **PyJWT 不校验 `exp` / `iat` 的类型**：只看 `int(v)` 转不转得过去，`"1796802330"` 这种数字字符串照样放行，
+后面 `exp - iat` 一减就 `TypeError` → 网关 500（评审翻出来的，本地探针实测 2.15.1 如此）。所以减之前先判是数（排除 `bool`）。
+
+签发方配置在 `.env` 里，没有 M2M 凭据那个「保存时校验」的环节：`rate_per_minute` 用同样的 `ge=1, le=10000`；
+`tools` 白名单（拼错的名字 · 没开 `allow_write` 却放写工具）由 `delegation_issuer_problems()` 在插件启动时核一遍、打 `error` 日志 ——
+不拦启动，一个签发方配错不该把整个系统带下去。
+
+**实测证据**（2026-12-09，PostgreSQL 私有库 `fba_516_test` + 一次性 Redis）：`tests/test_mcp_delegation.py` 23 条，走真实 HTTP，
+数据断言读库（两个人拿到的部门 ID = 库里各自那一行）。变异 9 处各打红：去掉 `aud` 校验（`verify_aud: False`）· 去掉有效期上限 ·
+算法放宽到 HS256+HS512 · 不挡超管 · 不走 `get_jwt_user`（停用的人那条）· 不查 `X-Acting-User` 不一致 · channel 不带签发方 ·
+不要求 `exp`/`iat` · 无视 `allow_write`。MCP 插件全部测试照旧通过。
+评审后补到 30 条，又打红 5 处：去掉类型判断（数字字符串那两条）· 额度不设界 · 不报拼错的工具 · 不报没开写却放写工具 · 启动钩子不调检查函数。
