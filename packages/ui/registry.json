@@ -473,6 +473,28 @@
       ]
     },
     {
+      "name": "image-preview",
+      "type": "registry:ui",
+      "dependencies": [
+        "@base-ui/react",
+        "@tabler/icons-react"
+      ],
+      "registryDependencies": [
+        "i18n",
+        "utils"
+      ],
+      "files": [
+        {
+          "path": "src/components/image-preview-state.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "src/components/image-preview.tsx",
+          "type": "registry:ui"
+        }
+      ]
+    },
+    {
       "name": "input",
       "type": "registry:ui",
       "dependencies": [
@@ -744,6 +766,7 @@
       "registryDependencies": [
         "button",
         "i18n",
+        "image-preview",
         "input",
         "popover",
         "separator",
