@@ -100,7 +100,7 @@ MCP_DELEGATION_ISSUERS='{"yuxi": {"secret": "<至少 32 字节的随机串>"}}'
 | `role_update_menus` | role | 写 | `sys:role:menu:edit` | `role_id`: string、`grant_menu_ids`?: array、`revoke_menu_ids`?: array |
 | `system_health_check` | system | 读 | `—` | — |
 | `system_whoami` | system | 读 | `—` | — |
-| `user_list` | user | 读 | `sys:user:list` | `username`?: string、`phone`?: string、`dept_id`?: integer、`status`?: integer |
+| `user_list` | user | 读 | `sys:user:list` | `username`?: string、`phone`?: string、`dept_id`?: string、`status`?: integer |
 | `wf_approve` | workflow | 写 | `—` | `instance_id`: string、`opinion`?: string |
 | `wf_instance_detail` | workflow | 读 | `—` | `instance_id`: string |
 | `wf_reject` | workflow | 写 | `—` | `instance_id`: string、`opinion`: string |
