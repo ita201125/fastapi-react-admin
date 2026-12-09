@@ -85,6 +85,10 @@ async def clear_stale_user_snapshots() -> int:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    from backend.plugin.mcp.gateway.auth import delegation_issuer_problems
+
+    for problem in delegation_issuer_problems():
+        log.error(f'MCP_DELEGATION_ISSUERS 配置有误：{problem}')
     try:
         await clear_stale_user_snapshots()
     except Exception as e:  # Redis 抖一下不能让整个应用起不来：最坏是那 30 分钟的 403

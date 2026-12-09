@@ -10,11 +10,31 @@ from re import Pattern
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from backend.core.path_conf import ENV_EXAMPLE_FILE_PATH, ENV_FILE_PATH
 from backend.plugin.settings_source import PluginSettingsSource
+
+
+class McpDelegationIssuer(BaseModel):
+    """一个允许签委托 JWT 的 agent 中枢（`MCP_DELEGATION_ISSUERS` 的值，键是它签进 `iss` 的那个字符串）。
+
+    现在只认 HS256 共享密钥。🔴 以后换非对称（JWKS）只加字段（`jwks_url` …）、扩 `algorithm`，
+    不改现有字段的含义 —— 已经配好的部署照样能用
+    """
+
+    # HS256 的共享密钥。短于 32 字节的 HMAC 密钥能被离线穷举，启动时就拒
+    secret: str = Field(min_length=32)
+    algorithm: Literal['HS256'] = 'HS256'
+    # 委托令牌的 sub 是超管时默认拒绝（同 M2M 凭据的 allow_superuser）
+    allow_superuser: bool = False
+    # 写工具上不上清单。开了也只预演 + 发确认链接，被代表的人本人在网页确认才执行（#314）
+    allow_write: bool = False
+    # 只能收窄：None = 被代表的人有权限的全部只读工具
+    tools: list[str] | None = None
+    # 每分钟请求数，按签发方计（不按被代表的人）；None = MCP_RATE_PER_MINUTE
+    rate_per_minute: int | None = Field(None, ge=1, le=10000)
 
 
 class Settings(BaseSettings):
@@ -510,6 +530,9 @@ class Settings(BaseSettings):
         'secret_key',
         # 短信配置新建 / 编辑时的厂商凭据 secret（`plugin/sms/schema/config.py`），按键名精确匹配
         'access_key_secret',
+        # 委托 JWT 签发方的共享密钥（`McpDelegationIssuer.secret`，#516）。现在只在 .env 里、不经过接口；
+        # 以后谁给它做个配置页，请求体里的这个键也不会原样落进操作日志
+        'secret',
         # 二次验证（#181）：动态码 / 恢复码 / 绑定时下发的 TOTP 密钥 / 登录第二步的令牌。字段名刻意都起成专用的，
         # 不用 `code` / `secret` 这种通用名（`code` 是部门 / 字典编码的键，不能整个脱）
         'otp',
@@ -718,6 +741,14 @@ class Settings(BaseSettings):
     # 写操作确认令牌的存活时间与 Redis 前缀。⚠️ 前缀的值没跟着改名：改了的话升级那一刻发出去的确认链接全部失效
     MCP_CONFIRM_TOKEN_EXPIRE_SECONDS: int = 300
     MCP_CONFIRM_REDIS_PREFIX: str = 'fba:ai:confirm'
+    # 委托 JWT（#516）：agent 中枢代表当前登录用户现场签短时令牌，网关按令牌里的用户名（sub）找本地用户。
+    # 键 = 签发方（令牌的 iss），值见 `McpDelegationIssuer`。空 = 不认委托令牌，只认 M2M 凭据。
+    # .env 里写 JSON：MCP_DELEGATION_ISSUERS='{"yuxi": {"secret": "<至少 32 字节>"}}'
+    MCP_DELEGATION_ISSUERS: dict[str, McpDelegationIssuer] = {}
+    # 令牌的 aud 必须等于这个值：别的系统的令牌拿到这里来用不了
+    MCP_DELEGATION_AUDIENCE: str = 'fastapi-react-admin'
+    # exp - iat 的上限（秒）。签了一张一天有效的令牌 = 泄露一次就能代表那个人一天，签得再对也拒
+    MCP_DELEGATION_MAX_TTL_SECONDS: int = 300
     # 网页对话里变更类工具是否强制二次确认 —— 只管本人在网页上聊天这一个入口，MCP 发起的写操作永远要确认（#314）。
     # 网页对话的开关，跟对话一起在 #514 删，不改名
     AI_CONFIRM_MUTATING_TOOLS: bool
@@ -830,6 +861,14 @@ class Settings(BaseSettings):
                 setattr(self, new_key, old_value)
         return self
 
+    @model_validator(mode='after')
+    def _check_delegation_issuers(self) -> 'Settings':
+        """签发方会进审计的 channel（`mcp:delegated:<iss>`，列宽 64）：超长的话每次调用审计都写不进去，启动时就拒"""
+        for iss in self.MCP_DELEGATION_ISSUERS:
+            if not iss or len(f'{MCP_DELEGATED_CHANNEL_PREFIX}{iss}') > 64:
+                raise ValueError(f'MCP_DELEGATION_ISSUERS 的签发方名称要非空且不超过 50 个字符：{iss!r}')
+        return self
+
     @model_validator(mode='before')
     @classmethod
     def check_env(cls, values: Any) -> Any:
@@ -854,6 +893,8 @@ _LEGACY_MCP_KEYS: dict[str, str] = {
     'MCP_CONFIRM_TOKEN_EXPIRE_SECONDS': 'AI_CONFIRM_TOKEN_EXPIRE_SECONDS',
     'MCP_CONFIRM_REDIS_PREFIX': 'AI_CONFIRM_REDIS_PREFIX',
 }
+#: 委托 JWT 调用在审计里的 channel 前缀（后面接签发方）。M2M 凭据的 client_id 不允许冒号，两者撞不上
+MCP_DELEGATED_CHANNEL_PREFIX = 'mcp:delegated:'
 #: 这次启动实际用到了哪些旧键名（MCP 插件的 hooks 里打告警）
 LEGACY_MCP_KEYS_USED: set[str] = set()
 
