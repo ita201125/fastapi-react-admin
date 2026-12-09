@@ -34,10 +34,10 @@ from backend.common.log import log
 from backend.common.security.data_scope import scoped_to_user
 from backend.core.conf import settings
 from backend.database.redis import redis_client
-from backend.plugin.ai.core.permission import user_can, user_can_mutate
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest, ToolSchema, ToolSpec
-from backend.plugin.ai.core.registry import all_tools, get_tool, tools_in_domains
-from backend.plugin.ai.enums import ToolInvocationStatus
+from backend.plugin.mcp.core.permission import user_can, user_can_mutate
+from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest, ToolSchema, ToolSpec
+from backend.plugin.mcp.core.registry import all_tools, get_tool, tools_in_domains
+from backend.plugin.mcp.enums import ToolInvocationStatus
 from backend.plugin.status import get_plugin_enable
 
 # 结果摘要落库/回给模型时的长度上限。工具可能返回几百行数据，
@@ -455,7 +455,7 @@ class ToolDispatcher:
         吞掉的只是这一次的异常，这一轮对话里后面所有工具都「执行失败」。
         `begin_nested` 让失败只回滚审计这一行（`tests/test_ai_audit.py`，实测修复前红）。
         """
-        from backend.plugin.ai.crud.crud_tool_invocation import ai_tool_invocation_dao
+        from backend.plugin.mcp.crud.crud_tool_invocation import ai_tool_invocation_dao
 
         try:
             async with ctx.db.begin_nested():
