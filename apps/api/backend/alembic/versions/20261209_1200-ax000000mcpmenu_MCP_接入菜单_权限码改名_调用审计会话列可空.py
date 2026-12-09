@@ -10,7 +10,8 @@ Create Date: 2026-12-09 12:00:00+08:00
 1. **`ai_tool_invocation.conversation_id` 可空**：MCP 调用没有会话，原来写 0 占位。存量的 0 改成 NULL。
    NOT NULL → NULL 在 SQL Server 上不被索引挡；反方向（downgrade）要先删索引（alembic 分册「被索引的列的可空性」）
 2. **权限码改名**（`ai:mcp:*` → `mcp:client:*`、`ai:log:list` → `mcp:log:list`）：按业务键 `sys_menu.name` 定位、
-   🔴 只改**还是旧值**的那几行（管理员自己改过的不覆盖）。菜单 ID 不变，角色的授权跟着走
+   🔴 只改**还是旧值**的那几行（管理员自己改过的不覆盖）。菜单 ID 不变，角色的授权跟着走。
+   旧码留在新值里给旧桌面端，见 `_PERMS`
 3. **「MCP 接入」顶层菜单**：「MCP 凭据」「调用日志」从「AI 助手」下面挪过去（只挪还在「AI 助手」下面的）。
    只在雪花主键模式下补（`add_menu` 要照抄种子里的 ID）；自增模式下这两项留在原处，照样能用
 
@@ -34,13 +35,15 @@ depends_on = None
 _OLD_COMMENT = '会话 ID'
 _NEW_COMMENT = '网页对话的会话 ID（MCP 等没有会话的入口为空）'
 
-#: 菜单 name → (旧权限码, 新权限码)
+#: 菜单 name → (旧权限码, 新权限码)。🔴 新值里**带着旧码**（`perms` 按逗号切，`split_perms`）：
+#: 桌面端把前端打进了安装包，旧版本拿 `ai:mcp:*` 判按钮和路由守卫，只留新码的话旧桌面端的 MCP 两页直接 403。
+#: 后端只认新码；旧码 2.0 删
 _PERMS = {
-    'QueryAiToolLog': ('ai:log:list', 'mcp:log:list'),
-    'QueryAiMcpClient': ('ai:mcp:list', 'mcp:client:list'),
-    'AddAiMcpClient': ('ai:mcp:add', 'mcp:client:add'),
-    'EditAiMcpClient': ('ai:mcp:edit', 'mcp:client:edit'),
-    'DeleteAiMcpClient': ('ai:mcp:del', 'mcp:client:del'),
+    'QueryAiToolLog': ('ai:log:list', 'mcp:log:list,ai:log:list'),
+    'QueryAiMcpClient': ('ai:mcp:list', 'mcp:client:list,ai:mcp:list'),
+    'AddAiMcpClient': ('ai:mcp:add', 'mcp:client:add,ai:mcp:add'),
+    'EditAiMcpClient': ('ai:mcp:edit', 'mcp:client:edit,ai:mcp:edit'),
+    'DeleteAiMcpClient': ('ai:mcp:del', 'mcp:client:del,ai:mcp:del'),
 }
 _MOVED = ('AiToolLog', 'AiMcpClient')
 _TOP = 'McpAccess'
@@ -83,7 +86,9 @@ def upgrade() -> None:
     for name, (old, new) in _PERMS.items():
         conn.execute(_SET_PERMS.bindparams(new=new, name=name, old=old))
 
-    if seeded_pk_mode() and check_plugin_installed('mcp'):
+    # 「AI 助手」下面根本没有这两项（没装过 AI 插件 / 被删了）时不建：建出来是侧边栏里一个空目录
+    has_children = any(scalar(conn, 'sys_menu', 'id', name=name) is not None for name in _MOVED)
+    if seeded_pk_mode() and check_plugin_installed('mcp') and has_children:
         add_menu(
             conn,
             menu_id=2210000000000000016,

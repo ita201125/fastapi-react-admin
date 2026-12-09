@@ -63,6 +63,8 @@ _PATCHED_SESSION_MODULES = (
     # MCP 网关：鉴权要查用户、调用要开会话落审计，都不经过 FastAPI 的依赖注入
     'backend.plugin.mcp.gateway.auth',
     'backend.plugin.mcp.gateway.server',
+    # 启动时看权限码迁移跑没跑、清一次用户快照（#521）
+    'backend.plugin.mcp.hooks',
     # 能力开放的调用日志：响应发完之后在后台任务里落库，没有依赖注入可用
     'backend.plugin.open.service.api_log_service',
     'backend.plugin.open.service.webhook_delivery',

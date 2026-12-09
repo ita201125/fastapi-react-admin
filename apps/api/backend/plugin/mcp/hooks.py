@@ -14,11 +14,15 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import sqlalchemy as sa
+
 from fastapi import FastAPI
 from starlette.routing import Route
 
 from backend.common.log import log
 from backend.core.conf import LEGACY_MCP_KEYS_USED, settings
+from backend.database.db import async_db_session
+from backend.database.redis import redis_client
 
 MCP_PATH = f'{settings.FASTAPI_API_V1_PATH}/mcp'
 # 1.2 及以前的路径（#521）：已经有外部系统接在上面，新旧并存，2.0 删
@@ -50,6 +54,8 @@ def setup(app: FastAPI) -> None:
 
 #: 权限码改名（#521：`ai:mcp:*` → `mcp:client:*`、`ai:log:list` → `mcp:log:list`）之后清一次用户快照的标记
 PERM_RENAME_MARKER = 'fba:mcp:perm_rename_521'
+# 库里的权限码迁移（`ax000000mcpmenu`）跑过没有
+_MIGRATED = sa.text("SELECT COUNT(*) FROM sys_menu WHERE name = 'QueryAiMcpClient' AND perms LIKE 'mcp:client:list%'")
 
 
 async def clear_stale_user_snapshots() -> int:
@@ -60,9 +66,13 @@ async def clear_stale_user_snapshots() -> int:
 
     :return: 清掉了几个
     """
-    from backend.database.redis import redis_client
-
     if await redis_client.get(PERM_RENAME_MARKER):
+        return 0
+    # 库还没迁移（开发时先起了服务、后跑 `db:upgrade`）：现在的快照和库是一致的，不清也不记标记 ——
+    # 先记了标记，迁移之后重建出来的旧快照就没人清了（评审）
+    async with async_db_session() as db:
+        migrated = await db.scalar(_MIGRATED)
+    if not migrated:
         return 0
     cleared = 0
     async for key in redis_client.scan_iter(match=f'{settings.JWT_USER_REDIS_PREFIX}:*', count=500):

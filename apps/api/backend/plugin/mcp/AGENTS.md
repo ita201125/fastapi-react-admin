@@ -395,7 +395,7 @@ SQLAlchemy 把整个事务标成待回滚，这一轮对话里后面每个工具
 | 网关 | `/api/v1/mcp` | `/api/v1/ai/mcp` |
 | 管理接口 | `/api/v1/mcp/{tools,clients,confirm}` | `/api/v1/ai/{tools,mcp-clients,chat/tools/confirm}`（契约里标 deprecated） |
 | 配置键 | `MCP_ENABLED` · `MCP_RATE_PER_MINUTE` · `MCP_TOOL_DOMAINS` · `MCP_WEB_BASE_URL` · `MCP_CONFIRM_TOKEN_EXPIRE_SECONDS` · `MCP_CONFIRM_REDIS_PREFIX` | 同名换成 `AI_MCP_*` / `AI_TOOL_DOMAINS` / `AI_WEB_BASE_URL` / `AI_CONFIRM_*` |
-| 权限码 | `mcp:client:{list,add,edit,del}` · `mcp:log:list` | 迁移里改名（同一批菜单 ID，角色授权跟着走），不并存 |
+| 权限码 | `mcp:client:{list,add,edit,del}` · `mcp:log:list` | 迁移里改名（同一批菜单 ID，角色授权跟着走）；菜单上新旧码并存给旧桌面端 |
 
 - 🔴 **新键名的默认值写在 `conf.py`，不能写进 `plugin.toml`**：toml 里写了，新键就永远在 `model_fields_set` 里，
   分不出部署方有没有自己设，只在 `.env` 写了旧键的部署升级后被 toml 的默认值盖掉 —— `AI_MCP_ENABLED=true` 的网关静默关掉。
@@ -405,7 +405,11 @@ SQLAlchemy 把整个事务标成待回滚，这一轮对话里后面每个工具
 - 🔴 **确认只要登录 + 令牌是他的**，不再要 `ai:chat:use`：那是网页对话的权限码，#514 删对话之后谁都没有它，确认就永远点不了。
   放宽是安全的 —— 确认是本人批准他自己本来就有权做的事，执行时 dispatcher 照样按他的权限码 / 数据范围 / `is_staff` 重新判
 - `ai_tool_invocation.conversation_id` 可空，MCP 调用记空（原来写 0 占位）；升级前发出去的令牌里存的 `'0'` 照样当成没有会话
-- 「MCP 接入」顶层菜单（`McpAccess`）只在雪花主键模式下由迁移补；自增模式下两项留在「AI 助手」下面，照样能用
+- 「MCP 接入」顶层菜单（`McpAccess`）只在雪花主键模式下由迁移补（「AI 助手」下面没有这两项时也不建，免得一个空目录）；
+  自增模式下两项留在「AI 助手」下面。🔴 **#514 删「AI 助手」菜单时按 name 跳过 `AiMcpClient` / `AiToolLog`**，否则这类库上两页跟着没了
+- 🔴 **旧权限码留在新值里**（`mcp:client:list,ai:mcp:list`，`perms` 按逗号切）：桌面端把前端打进了安装包，旧版本拿 `ai:mcp:*`
+  判按钮和路由守卫，只留新码的话旧桌面端的 MCP 两页直接 403。后端只认新码，旧码 2.0 删。权限码对账测试的种子扫描器跟着认逗号
+- 清快照前先查库里的权限码迁移了没有：开发时先起服务、后跑 `db:upgrade` 的话，先记了标记、迁移后重建的旧快照就没人清了
 
 **实测证据**（2026-12-09，PostgreSQL 私有库）：`test_mcp_settings.py` 3 条（真走 `Settings()` 读环境变量）—— 变异「不接旧键」「旧键盖过新键」各自红；
 `TestBothPaths` 新旧网关路径各调一次 `tools/list` 都是 200；`test_the_represented_person_needs_no_extra_permission_to_confirm` 用没有 `ai:chat:use` 的 `test`

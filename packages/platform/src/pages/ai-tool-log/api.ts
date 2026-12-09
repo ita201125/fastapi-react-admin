@@ -10,7 +10,8 @@ import { api, type PageData } from '../../api-client/client'
  */
 export type ToolInvocation = {
   id: string
-  conversation_id: string
+  /** 网页对话的会话 ID；MCP 等没有会话的入口是 null（#521） */
+  conversation_id: string | null
   user_id: string
   tool_name: string
   /** 见 `INVOCATION_STATUS` */
