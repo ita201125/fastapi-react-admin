@@ -18,7 +18,7 @@ import httpx
 
 from backend.common.log import log
 from backend.core.conf import settings
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.registry import ai_tool
 
 _GEOCODE_URL = 'https://geocoding-api.open-meteo.com/v1/search'
 _FORECAST_URL = 'https://api.open-meteo.com/v1/forecast'

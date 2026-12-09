@@ -15,7 +15,7 @@ from backend.app.admin.crud.crud_data_change import data_change_dao
 from backend.app.admin.crud.crud_user import user_dao
 from backend.app.admin.model import DataChange, User
 from backend.common.data_change import registry
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.registry import ai_tool
 from backend.utils.timezone import timezone
 
 # 给模型看的样本量，不是分页（同 user_list）

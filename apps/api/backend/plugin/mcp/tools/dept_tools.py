@@ -10,8 +10,8 @@ from backend.app.admin.model import Dept, User
 from backend.app.admin.schema.dept import CreateDeptParam, UpdateDeptParam
 from backend.app.admin.service.dept_service import dept_service
 from backend.common.security.permission import filter_data_permission_for_user
-from backend.plugin.ai.core.ports import RunContext
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.ports import RunContext
+from backend.plugin.mcp.core.registry import ai_tool
 
 
 @ai_tool(

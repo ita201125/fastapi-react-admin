@@ -22,7 +22,7 @@ MCP_PATH = f'{settings.FASTAPI_API_V1_PATH}/ai/mcp'
 
 
 def setup(app: FastAPI) -> None:
-    from backend.plugin.ai.mcp_gateway.server import build_asgi_app, build_session_manager
+    from backend.plugin.mcp.gateway.server import build_asgi_app, build_session_manager
 
     manager = build_session_manager()
     app.state.ai_mcp_manager = manager

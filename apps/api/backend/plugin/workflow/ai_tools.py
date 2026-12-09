@@ -20,8 +20,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.plugin.ai.core.ports import RunContext
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.ports import RunContext
+from backend.plugin.mcp.core.registry import ai_tool
 from backend.plugin.workflow.enums import Action
 from backend.plugin.workflow.service import query_service, runtime_service
 from backend.plugin.workflow.service.runtime_service import Actor

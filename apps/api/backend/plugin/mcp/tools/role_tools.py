@@ -13,8 +13,8 @@ from backend.app.admin.model.m2m import user_role
 from backend.app.admin.schema.role import CreateRoleParam, UpdateRoleMenuParam, UpdateRoleParam
 from backend.app.admin.service.role_service import role_service
 from backend.common.enums import MenuType, StatusType
-from backend.plugin.ai.core.ports import RunContext
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.ports import RunContext
+from backend.plugin.mcp.core.registry import ai_tool
 
 
 @ai_tool(

@@ -10,11 +10,11 @@ from backend.app.admin.model import User
 from backend.common.exception import errors
 from backend.common.pagination import paging_data
 from backend.common.security.data_scope import bypass_data_scope, scoped_to_user
-from backend.plugin.ai.core.registry import get_tool, load_builtin_tools
-from backend.plugin.ai.crud.crud_mcp_client import ai_mcp_client_dao
-from backend.plugin.ai.mcp_gateway.tokens import issue_token
-from backend.plugin.ai.model import AiMcpClient
-from backend.plugin.ai.schema.mcp_client import (
+from backend.plugin.mcp.core.registry import get_tool, load_builtin_tools
+from backend.plugin.mcp.crud.crud_mcp_client import ai_mcp_client_dao
+from backend.plugin.mcp.gateway.tokens import issue_token
+from backend.plugin.mcp.model import AiMcpClient
+from backend.plugin.mcp.schema.mcp_client import (
     AiMcpClientSchemaBase,
     CreateAiMcpClientParam,
     IssuedAiMcpToken,

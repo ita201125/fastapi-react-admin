@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.admin.crud.crud_user import user_dao
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.registry import ai_tool
 
 # 一次最多回多少行。**不是分页**，是"给模型看的样本量"：
 # 结果全文会进对话历史，几百行塞进去既烧 token 又会把真正的问题淹掉

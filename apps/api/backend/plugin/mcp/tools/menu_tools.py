@@ -12,8 +12,8 @@ from backend.app.admin.schema.menu import CreateMenuParam, UpdateMenuParam
 from backend.app.admin.service.menu_service import menu_service
 from backend.common.enums import MenuType, StatusType
 from backend.common.security.perms import split_perms
-from backend.plugin.ai.core.ports import RunContext
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.ports import RunContext
+from backend.plugin.mcp.core.registry import ai_tool
 
 
 @ai_tool(

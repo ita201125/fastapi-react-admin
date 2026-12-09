@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.admin.crud.crud_login_log import login_log_dao
 from backend.app.admin.crud.crud_opera_log import opera_log_dao
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.registry import ai_tool
 from backend.utils.timezone import timezone
 
 _MAX_ROWS = 30

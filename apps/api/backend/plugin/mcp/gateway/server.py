@@ -29,11 +29,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from backend.common.exception import errors
 from backend.core.conf import settings
 from backend.database.db import async_db_session
-from backend.plugin.ai.core.dispatcher import DispatchOutcome, tool_dispatcher
-from backend.plugin.ai.core.permission import user_can
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest
-from backend.plugin.ai.core.registry import get_tool
-from backend.plugin.ai.mcp_gateway.auth import McpAuthError, McpPrincipal, authenticate
+from backend.plugin.mcp.core.dispatcher import DispatchOutcome, tool_dispatcher
+from backend.plugin.mcp.core.permission import user_can
+from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
+from backend.plugin.mcp.core.registry import get_tool
+from backend.plugin.mcp.gateway.auth import McpAuthError, McpPrincipal, authenticate
 from backend.utils.limiter import RateLimiter
 
 _PRINCIPAL_KEY = 'ai_mcp_principal'

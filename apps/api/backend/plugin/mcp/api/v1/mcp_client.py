@@ -7,13 +7,13 @@ from backend.common.response.response_schema import ResponseModel, ResponseSchem
 from backend.common.security.permission import RequestPermission
 from backend.common.security.rbac import DependsRBAC
 from backend.database.db import CurrentSession, CurrentSessionTransaction
-from backend.plugin.ai.schema.mcp_client import (
+from backend.plugin.mcp.schema.mcp_client import (
     CreateAiMcpClientParam,
     GetAiMcpClientDetail,
     IssuedAiMcpToken,
     UpdateAiMcpClientParam,
 )
-from backend.plugin.ai.service.mcp_client_service import ai_mcp_client_service
+from backend.plugin.mcp.service.mcp_client_service import ai_mcp_client_service
 
 router = APIRouter()
 

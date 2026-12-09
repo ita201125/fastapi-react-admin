@@ -9,8 +9,8 @@ from backend import __version__
 from backend.common.log import log
 from backend.core.conf import settings
 from backend.database.redis import redis_client
-from backend.plugin.ai.core.ports import RunContext
-from backend.plugin.ai.core.registry import ai_tool
+from backend.plugin.mcp.core.ports import RunContext
+from backend.plugin.mcp.core.registry import ai_tool
 
 
 @ai_tool(

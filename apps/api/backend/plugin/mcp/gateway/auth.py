@@ -26,7 +26,7 @@ from backend.common.security.jwt import get_jwt_user
 from backend.core.conf import settings
 from backend.database.db import async_db_session
 from backend.database.redis import redis_client
-from backend.plugin.ai.mcp_gateway.tokens import hash_token
+from backend.plugin.mcp.gateway.tokens import hash_token
 from backend.plugin.status import get_plugin_enable
 
 ACTING_USER_HEADER = 'x-acting-user'
@@ -79,7 +79,7 @@ async def _load_client(token: str) -> McpClient | None:
 
     直接按哈希等值查（走索引）：比对的是哈希，响应时间泄露不出明文的任何信息。
     """
-    from backend.plugin.ai.crud.crud_mcp_client import ai_mcp_client_dao
+    from backend.plugin.mcp.crud.crud_mcp_client import ai_mcp_client_dao
 
     async with async_db_session() as db:
         row = await ai_mcp_client_dao.get_active_by_token_hash(db, hash_token(token))

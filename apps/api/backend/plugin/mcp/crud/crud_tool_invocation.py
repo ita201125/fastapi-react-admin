@@ -4,7 +4,7 @@ from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.security.data_scope import DataScopedCRUD
-from backend.plugin.ai.model import AiToolInvocation
+from backend.plugin.mcp.model import AiToolInvocation
 
 
 class CRUDAiToolInvocation(DataScopedCRUD[AiToolInvocation]):

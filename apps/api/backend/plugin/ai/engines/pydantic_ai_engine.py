@@ -54,8 +54,10 @@ from pydantic_ai.toolsets import ExternalToolset
 from pydantic_ai.usage import UsageLimits
 
 from backend.common.log import log
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.events import (
+from backend.plugin.ai.core.ports import RunContext, ToolCallRequest, ToolSchema
+from backend.plugin.ai.llm.client import OpenAICompatClient, user_facing_error
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.events import (
     AgentEvent,
     ConfirmRequiredEvent,
     DeltaEvent,
@@ -65,8 +67,6 @@ from backend.plugin.ai.core.events import (
     ToolResultEvent,
     UsageEvent,
 )
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest, ToolSchema
-from backend.plugin.ai.llm.client import OpenAICompatClient, user_facing_error
 
 # 服务进程的输出归我们管。它只在第一次运行时打一次，但那一次正好落在生产日志里
 pydantic_ai.BANNER_ENABLED = False

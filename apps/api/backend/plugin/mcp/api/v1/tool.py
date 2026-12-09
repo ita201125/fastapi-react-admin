@@ -9,9 +9,9 @@ from backend.common.security.jwt import DependsJwtAuth
 from backend.common.security.permission import RequestPermission
 from backend.common.security.rbac import DependsRBAC
 from backend.database.db import CurrentSession
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.crud.crud_tool_invocation import ai_tool_invocation_dao
-from backend.plugin.ai.schema.conversation import GetToolDetail, GetToolInvocationDetail
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.crud.crud_tool_invocation import ai_tool_invocation_dao
+from backend.plugin.mcp.schema.tool import GetToolDetail, GetToolInvocationDetail
 
 router = APIRouter()
 

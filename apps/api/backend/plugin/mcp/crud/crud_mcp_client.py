@@ -4,7 +4,7 @@ from sqlalchemy import Select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.common.security.data_scope import DataScopedCRUD
-from backend.plugin.ai.model import AiMcpClient
+from backend.plugin.mcp.model import AiMcpClient
 from backend.utils.timezone import timezone
 
 # 最近使用时间只为「发现不再用的凭据」服务，精确到分钟足够；
