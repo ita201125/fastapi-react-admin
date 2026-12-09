@@ -90,7 +90,8 @@ async def _call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.Cal
             provider=None,
             channel=principal.channel,
             # 没开 allow_write 的凭据：dispatcher 直接拒绝写操作并审计。开了也只走到预演 + 确认令牌 ——
-            # 不论 `AI_CONFIRM_MUTATING_TOOLS` 怎么配：身份是外部系统声明的，`user_present` 恒为假（#314）
+            # 不论 `AI_CONFIRM_MUTATING_TOOLS` 怎么配：身份是外部系统声明的，`user_present` 恒为假（#314）。
+            # 委托 JWT 也一样（#516）：中枢签的令牌证明的是「中枢说他在」，不是他本人在我们这里点了头
             read_only=not principal.client.allow_write,
             user_present=False,
         )
@@ -136,7 +137,8 @@ def _instructions() -> str:
     return (
         f'{settings.FASTAPI_TITLE}（{settings.FASTAPI_DESCRIPTION}）的工具：组织架构（用户 · 部门 · 角色 · 菜单权限）、'
         '登录 / 操作 / 数据变更日志、审批（待办 · 详情 · 同意 · 驳回 · 转交）。'
-        '每次调用都以请求头 X-Acting-User 指定的那个用户的身份执行，只能看到、改到他在本系统里有权限的数据。'
+        '每次调用都以被代表的那个用户（委托令牌的 sub，或 M2M 凭据配的 X-Acting-User 请求头）的身份执行，'
+        '只能看到、改到他在本系统里有权限的数据。'
         '写操作不会立刻执行：返回预演和一个确认链接，要他本人登录本系统网页确认后才执行。'
         'ID 一律是字符串（雪花 ID），原样转述、原样回传，不要做数值运算。'
     )
