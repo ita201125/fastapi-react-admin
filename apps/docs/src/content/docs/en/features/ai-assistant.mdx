@@ -43,7 +43,7 @@ Using a hub that can sign a token for the current user (such as Yuxi), about fif
    ```
 
 2. In the hub, set the gateway URL `{backend}/api/v1/mcp` and the same secret. Before every call it signs a five-minute JWT (`iss` = `yuxi`, `aud` = `fastapi-react-admin`, `sub` = the signed-in person's username **in this system**) and sends it as `Authorization: Bearer <JWT>`.
-3. In the hub, as an ordinary user (not a superuser), ask "who am I": the hub calls `system_whoami`, which returns that person's department and roles in this system.
+3. In the hub, as an ordinary back-office account (not a superuser; step 4 needs it to have `sys:dept:add` and be `is_staff`), ask "who am I": the hub calls `system_whoami`, which returns that person's department and roles in this system.
 4. Then ask it to "create a department called Test under head office". An issuer cannot write by default, so first add `"allow_write": true` to the JSON from step 1 and restart. The hub gets a preview and a confirm link instead of the department. Sign in to the web UI as that person, open the link and confirm; only then is it created.
 5. Open **MCP access → Tool logs**: the calls are there, with the entry point recorded as `mcp:delegated:yuxi`.
 
@@ -162,7 +162,7 @@ The MCP plugin has nothing on the system settings page. Everything below is set 
 | Key | Default | Meaning |
 |---|---|---|
 | `MCP_ENABLED` | `false` | Gateway switch; off returns 404 |
-| `MCP_RATE_PER_MINUTE` | `120` | Requests per minute per M2M credential (can be overridden per credential) |
+| `MCP_RATE_PER_MINUTE` | `120` | Requests per minute per M2M credential or issuer (each can override it) |
 | `MCP_TOOL_DOMAINS` | `system` · `role` · `dept` · `menu` · `user` · `log` · `workflow` | Tool domains exposed |
 | `MCP_WEB_BASE_URL` | `http://localhost:8888` | Front-end URL the confirm links are built on; **set it to the real domain before going live** |
 | `MCP_CONFIRM_TOKEN_EXPIRE_SECONDS` | `300` | How long a confirm link stays valid |

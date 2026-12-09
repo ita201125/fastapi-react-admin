@@ -43,7 +43,7 @@ import { flows } from '../../../data/flows'
    ```
 
 2. 在中枢那边配好网关地址 `{后端}/api/v1/mcp` 和同一份密钥，每次调用前签一张 5 分钟的 JWT（`iss` = `yuxi`，`aud` = `fastapi-react-admin`，`sub` = 当前登录的人在**本系统**的用户名），放进 `Authorization: Bearer <JWT>`。
-3. 在中枢里以一个普通用户（不是超级管理员）的身份问「我是谁」：中枢调用 `system_whoami`，返回的是本系统里这个人的部门和角色。
+3. 在中枢里以一个普通后台账号（不是超级管理员；第 4 步要它有 `sys:dept:add`、而且是后台管理账号 `is_staff`）的身份问「我是谁」：中枢调用 `system_whoami`，返回的是本系统里这个人的部门和角色。
 4. 再让它「新建一个部门叫测试部，上级是总部」：签发方默认不允许写，先在第 1 步的 JSON 里加 `"allow_write": true` 再重启。中枢拿到的是一段预演和一个确认链接，不会直接建。用这个人的账号登录网页打开链接、点确认，部门才建好。
 5. 打开 **MCP 接入 → 调用日志**：刚才的调用都在，入口记成 `mcp:delegated:yuxi`。
 
@@ -162,7 +162,7 @@ MCP 插件没有放进参数配置页的项，下面全部在 `.env` 改，默�
 | 键 | 默认值 | 说明 |
 |---|---|---|
 | `MCP_ENABLED` | `false` | 网关总开关，关着是 404 |
-| `MCP_RATE_PER_MINUTE` | `120` | 每份 M2M 凭据每分钟的请求上限（按凭据计，凭据上可单独覆盖） |
+| `MCP_RATE_PER_MINUTE` | `120` | 每份 M2M 凭据 / 每个签发方每分钟的请求上限（凭据和签发方上都可单独覆盖） |
 | `MCP_TOOL_DOMAINS` | `system` · `role` · `dept` · `menu` · `user` · `log` · `workflow` | 开放的工具域 |
 | `MCP_WEB_BASE_URL` | `http://localhost:8888` | 前端地址，写操作的确认链接拼在它后面，**上线前改成真实域名** |
 | `MCP_CONFIRM_TOKEN_EXPIRE_SECONDS` | `300` | 确认链接多久失效 |
