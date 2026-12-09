@@ -10,7 +10,7 @@ import { Skeleton } from '@admin/ui/components/skeleton'
 
 import { api } from '../../api-client/client'
 import { ApiError } from '../../api-client/errors'
-import { streamChat, type AgentEvent } from '../ai-chat/api'
+import { streamSse, type ConfirmEvent } from './stream'
 
 export type McpConfirmSearch = { token?: string }
 
@@ -41,7 +41,7 @@ export function McpConfirmPage({ search = {} }: { search?: McpConfirmSearch; onS
     if (!token) return
     setRunning(true)
     try {
-      await streamChat('/api/v1/mcp/confirm', { token }, (e: AgentEvent) => {
+      await streamSse('/api/v1/mcp/confirm', { token }, (e: ConfirmEvent) => {
         if (e.type === 'tool_result') setResult({ ok: e.ok, text: e.summary })
         if (e.type === 'error') setResult({ ok: false, text: e.message })
       })
