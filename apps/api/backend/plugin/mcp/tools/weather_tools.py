@@ -79,7 +79,7 @@ def _client() -> httpx.AsyncClient:
     ),
     domain='weather',
     # perm=None：它不读系统里的任何数据，挂权限码没有意义。
-    # 想限制谁能用，靠 `AI_TOOL_DOMAINS` 整域开关即可。
+    # 想限制谁能用，靠 `MCP_TOOL_DOMAINS` 整域开关即可。
     perm=None,
 )
 async def weather_query(city: str) -> dict[str, Any]:

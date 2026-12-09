@@ -702,21 +702,35 @@ class Settings(BaseSettings):
     AI_CHAT_RATE_PER_MINUTE: int
 
     ##################################################
-    # [ Plugin ] mcp（#513 从 ai 拆出来；键名改成 MCP_* 是 #521 的事）
+    # [ Plugin ] mcp
     ##################################################
-    # 基础配置（in plugin.toml）
-    AI_TOOL_DOMAINS: list[str]
+    # 🔴 新键名（#521）在这里给默认值、**不写进 plugin.toml**：只有这样「这个键是不是部署方自己设的」才分得出来
+    # （env / .env 设了才进 `model_fields_set`），旧键名才能在没设新键时接上（`_legacy_mcp_keys`）
+    # MCP 网关（`/api/v1/mcp`，旧路径 `/api/v1/ai/mcp` 并存）：外部系统以「M2M 凭据 + 声明的代理用户」调工具
+    # （见 plugin/mcp/AGENTS.md）
+    MCP_ENABLED: bool = False
+    # 每份凭据每分钟最多多少次请求（凭据里的 rate_per_minute 可单独覆盖）。按凭据计，不按 IP、不按代理用户
+    MCP_RATE_PER_MINUTE: int = 120
+    # 开放的工具域；注册了但不在这里的域不会出现在工具清单里
+    MCP_TOOL_DOMAINS: list[str] = ['system', 'role', 'dept', 'menu', 'user', 'log', 'weather', 'workflow']
+    # 前端的访问地址（不带末尾斜杠）：MCP 发起的写操作要拼一个「回网页确认」的链接
+    MCP_WEB_BASE_URL: str = 'http://localhost:8888'
+    # 写操作确认令牌的存活时间与 Redis 前缀。⚠️ 前缀的值没跟着改名：改了的话升级那一刻发出去的确认链接全部失效
+    MCP_CONFIRM_TOKEN_EXPIRE_SECONDS: int = 300
+    MCP_CONFIRM_REDIS_PREFIX: str = 'fba:ai:confirm'
+    # 网页对话里变更类工具是否强制二次确认 —— 只管本人在网页上聊天这一个入口，MCP 发起的写操作永远要确认（#314）。
+    # 网页对话的开关，跟对话一起在 #514 删，不改名
     AI_CONFIRM_MUTATING_TOOLS: bool
-    AI_CONFIRM_TOKEN_EXPIRE_SECONDS: int
-    AI_CONFIRM_REDIS_PREFIX: str
+    # 天气工具的超时与代理（#522 删天气工具时一起删）
     AI_EXTERNAL_HTTP_TIMEOUT: int
     AI_EXTERNAL_HTTP_USE_PROXY: bool
-    # MCP 网关：外部系统以「M2M 凭据 + 声明的代理用户」调工具（见 plugin/mcp/AGENTS.md）
-    AI_MCP_ENABLED: bool
-    # 每份凭据每分钟最多多少次请求（凭据里的 rate_per_minute 可单独覆盖）
-    AI_MCP_RATE_PER_MINUTE: int
-    # 前端的访问地址：MCP 发起的写操作要拼一个「回网页确认」的链接
-    AI_WEB_BASE_URL: str
+    # 旧键名（1.2 及以前），新旧并存一个 minor（1.0 兼容约定），2.0 删。没设新键时接上旧键的值，见 `_legacy_mcp_keys`
+    AI_MCP_ENABLED: bool | None = None
+    AI_MCP_RATE_PER_MINUTE: int | None = None
+    AI_TOOL_DOMAINS: list[str] | None = None
+    AI_WEB_BASE_URL: str | None = None
+    AI_CONFIRM_TOKEN_EXPIRE_SECONDS: int | None = None
+    AI_CONFIRM_REDIS_PREFIX: str | None = None
 
     ##################################################
     # [ Plugin ] open
@@ -803,6 +817,22 @@ class Settings(BaseSettings):
     EMAIL_CAPTCHA_REDIS_PREFIX: str
     EMAIL_CAPTCHA_EXPIRE_SECONDS: int
 
+    @model_validator(mode='after')
+    def _legacy_mcp_keys(self) -> 'Settings':
+        """旧键名接到新键名上（#521）：没设新键、设了旧键 → 用旧键的值。两个都设了以新键为准。
+
+        🔴 不接的话，只在 `.env` 里写了 `AI_MCP_ENABLED=true` 的部署升级后网关静默关掉 ——
+        外部系统一律 404，没有任何报错指向「键名改了」。用到的旧键名记在 `LEGACY_MCP_KEYS_USED`，启动时打一条告警
+        """
+        for new_key, old_key in _LEGACY_MCP_KEYS.items():
+            old_value = getattr(self, old_key)
+            if old_value is None:
+                continue
+            LEGACY_MCP_KEYS_USED.add(old_key)
+            if new_key not in self.model_fields_set:
+                setattr(self, new_key, old_value)
+        return self
+
     @model_validator(mode='before')
     @classmethod
     def check_env(cls, values: Any) -> Any:
@@ -816,6 +846,19 @@ class Settings(BaseSettings):
             values['GRAFANA_METRICS_ENABLE'] = True
 
         return values
+
+
+#: 新键名 → 旧键名（#521，2.0 删旧的）
+_LEGACY_MCP_KEYS: dict[str, str] = {
+    'MCP_ENABLED': 'AI_MCP_ENABLED',
+    'MCP_RATE_PER_MINUTE': 'AI_MCP_RATE_PER_MINUTE',
+    'MCP_TOOL_DOMAINS': 'AI_TOOL_DOMAINS',
+    'MCP_WEB_BASE_URL': 'AI_WEB_BASE_URL',
+    'MCP_CONFIRM_TOKEN_EXPIRE_SECONDS': 'AI_CONFIRM_TOKEN_EXPIRE_SECONDS',
+    'MCP_CONFIRM_REDIS_PREFIX': 'AI_CONFIRM_REDIS_PREFIX',
+}
+#: 这次启动实际用到了哪些旧键名（MCP 插件的 hooks 里打告警）
+LEGACY_MCP_KEYS_USED: set[str] = set()
 
 
 class ProductionConfigError(RuntimeError):
