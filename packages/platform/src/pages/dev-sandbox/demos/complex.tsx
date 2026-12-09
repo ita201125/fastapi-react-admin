@@ -27,6 +27,7 @@ import {
   type RangeValue,
 } from '@admin/ui/components/datetime-picker'
 import { TimePicker } from '@admin/ui/components/time-picker'
+import { ImagePreview, type PreviewImage } from '@admin/ui/components/image-preview'
 import { MultiSelect, type MultiSelectOption } from '@admin/ui/components/multi-select'
 import {
   Sidebar,
@@ -432,9 +433,61 @@ export const COMPLEX_DEMOS: Demo[] = [
         '</Dialog>'
       ),
   },
+
+  {
+    id: 'image-preview',
+    name: 'ImagePreview',
+    zh: '看图浮层',
+    group: 'composite',
+    summary:
+      '照飞书的看图：全屏暗底、图居中，底部工具栏 —— 上一张 / 下一张 · 缩放比例 · 适应窗口 / 1:1 · 旋转 · 下载。' +
+      '滚轮缩放、放大后拖动；← → 翻页、+ − 缩放、0 适应、R 旋转、Esc 关闭。',
+    source: 'packages/ui/src/components/image-preview.tsx',
+    use: '正文里能直接 <img src> 的图片点开放大看（富文本只读视图 RichTextViewer 就是这么接的）。调用方持有 index，null 就是关着。',
+    avoid: '要带鉴权取字节的附件、PDF / Office 用 FileViewer —— 这个只认能直接加载的图片地址。',
+    stage: 'center',
+    knobs: {
+      many: { kind: 'bool', label: '多张（能翻页）', default: true },
+    },
+    render: (v) => <ImagePreviewDemo many={b(v, 'many')} />,
+    code: (v) =>
+      lines(
+        'const [index, setIndex] = React.useState<number | null>(null)',
+        b(v, 'many') ? 'const images = [{ src: a, alt: "图 1" }, { src: b, alt: "图 2" }]' : 'const images = [{ src: a, alt: "图 1" }]',
+        '',
+        '<img src={images[0].src} onClick={() => setIndex(0)} />',
+        '<ImagePreview images={images} index={index} onIndexChange={setIndex} onClose={() => setIndex(null)} />'
+      ),
+  },
 ]
 
 // ─── 带状态的 demo 外壳 ───────────────────────────────────────────────────────
+
+/** 沙箱里没有上传过的图，拿内联 SVG 当样张：一张横的、一张竖的（旋转、适应窗口看得出区别） */
+const svgImage = (w: number, h: number, fill: string, label: string) =>
+  `data:image/svg+xml;utf8,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="${fill}"/><text x="50%" y="50%" font-size="${Math.round(h / 8)}" fill="#fff" text-anchor="middle" dominant-baseline="middle" font-family="sans-serif">${label}</text></svg>`
+  )}`
+const SAMPLE_IMAGES: PreviewImage[] = [
+  { src: svgImage(1600, 900, '#3b6fd8', '图 1 · 1600×900'), alt: '图 1' },
+  { src: svgImage(600, 1000, '#2f9e6b', '图 2 · 600×1000'), alt: '图 2' },
+]
+
+function ImagePreviewDemo({ many }: { many: boolean }) {
+  const [index, setIndex] = React.useState<number | null>(null)
+  const images = many ? SAMPLE_IMAGES : SAMPLE_IMAGES.slice(0, 1)
+  return (
+    <div className="flex gap-3">
+      {images.map((im, i) => (
+        <button key={im.src} type="button" onClick={() => setIndex(i)} className="cursor-zoom-in overflow-hidden rounded-md ring-1 ring-border">
+          <img src={im.src} alt={im.alt} className="h-24 w-auto" />
+        </button>
+      ))}
+      <ImagePreview images={images} index={index} onIndexChange={setIndex} onClose={() => setIndex(null)} />
+    </div>
+  )
+}
+
 
 function DataTableDemo({ v }: { v: KnobValues }) {
   const state = s(v, 'state')
