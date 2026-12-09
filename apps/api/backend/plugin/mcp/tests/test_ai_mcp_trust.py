@@ -25,13 +25,13 @@ from backend.common.exception import errors
 from backend.core.conf import settings
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.database.redis import RedisCli
-from backend.plugin.ai.core import dispatcher as dispatcher_module
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest
-from backend.plugin.ai.core.registry import load_builtin_tools
-from backend.plugin.ai.model import AiMcpClient
-from backend.plugin.ai.schema.mcp_client import CreateAiMcpClientParam, UpdateAiMcpClientParam
-from backend.plugin.ai.service.mcp_client_service import ai_mcp_client_service
+from backend.plugin.mcp.core import dispatcher as dispatcher_module
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
+from backend.plugin.mcp.core.registry import load_builtin_tools
+from backend.plugin.mcp.model import AiMcpClient
+from backend.plugin.mcp.schema.mcp_client import CreateAiMcpClientParam, UpdateAiMcpClientParam
+from backend.plugin.mcp.service.mcp_client_service import ai_mcp_client_service
 
 
 async def _noop_audit(*_args: Any, **_kwargs: Any) -> None:  # ruff: ignore[unused-async]

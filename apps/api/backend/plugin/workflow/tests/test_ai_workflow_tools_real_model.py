@@ -22,12 +22,12 @@ from starlette.testclient import TestClient
 from backend.common.llm.client import OpenAICompatClient
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.database.redis import RedisCli
-from backend.plugin.ai.core import dispatcher as dispatcher_module
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.events import ConfirmRequiredEvent, DeltaEvent, ToolCallEvent
-from backend.plugin.ai.core.ports import RunContext
 from backend.plugin.ai.engines.native import NativeLoopEngine
 from backend.plugin.ai.service.chat_service import _SYSTEM_PROMPT
+from backend.plugin.mcp.core import dispatcher as dispatcher_module
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.events import ConfirmRequiredEvent, DeltaEvent, ToolCallEvent
+from backend.plugin.mcp.core.ports import RunContext
 from backend.plugin.workflow.tests.test_ai_workflow_tools import (  # ruff: ignore[unused-import] —— 后两个是 autouse fixture
     _person,
     _setup,

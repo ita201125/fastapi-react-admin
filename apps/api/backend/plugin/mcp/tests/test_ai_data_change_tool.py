@@ -16,9 +16,9 @@ from sqlalchemy import text
 from starlette.testclient import TestClient
 
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest
-from backend.plugin.ai.core.registry import load_builtin_tools
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
+from backend.plugin.mcp.core.registry import load_builtin_tools
 
 load_builtin_tools()
 

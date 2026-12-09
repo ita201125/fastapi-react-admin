@@ -26,10 +26,9 @@ import pytest
 
 from backend.core.conf import settings
 from backend.database.redis import RedisCli
-from backend.plugin.ai.core.dispatcher import DispatchOutcome
-from backend.plugin.ai.core.registry import _REGISTRY, ai_tool
-from backend.plugin.ai.service import chat_service as chat_module
-from backend.plugin.ai.service.chat_service import ChatService
+from backend.plugin.mcp.core.dispatcher import DispatchOutcome
+from backend.plugin.mcp.core.registry import _REGISTRY, ai_tool
+from backend.plugin.mcp.service import confirm_service as confirm_module
 
 _TOOL = '_probe_mutate'
 
@@ -74,8 +73,11 @@ def harness(monkeypatch: pytest.MonkeyPatch, probe_tool: None) -> dict[str, Any]
         await asyncio.sleep(0)  # 真实 dispatch 会让出事件循环（查库、写审计）
         return DispatchOutcome(kind='ok', payload='{}', summary='ok', perm=None, duration_ms=0)
 
-    monkeypatch.setattr(chat_module.tool_dispatcher, 'dispatch', _dispatch)
-    monkeypatch.setattr(chat_module, 'async_db_session', _fake_session)
+    monkeypatch.setattr(confirm_module.tool_dispatcher, 'dispatch', _dispatch)
+    monkeypatch.setattr(confirm_module, 'async_db_session', _fake_session)
+    # 网页对话导入时挂的回调（把结果写回卡片）会开真会话 —— 它绑在 TestClient 的事件循环上，在这里的 asyncio.run 里
+    # 用会撞「attached to a different loop」，还把连接池弄坏，下一个文件的登录就 500。这组只测确认本身，回调清空
+    monkeypatch.setattr(confirm_module, '_settled_hooks', [])
     return {'executed': executed, 'monkeypatch': monkeypatch}
 
 
@@ -88,7 +90,7 @@ def _codes(frames: list[str]) -> list[str]:
 
 
 async def _consume(user: Any, token: str) -> list[str]:
-    return [f async for f in ChatService.confirm_tool(user=user, token=token)]
+    return [f async for f in confirm_module.confirm_stream(user=user, token=token)]
 
 
 def _run(harness: dict[str, Any], scenario: Any) -> Any:
@@ -105,7 +107,7 @@ def _run(harness: dict[str, Any], scenario: Any) -> Any:
         # 竞态测试会**假绿**。实测：冷池 5 个并发只有 1 个读到令牌，热池 5 个全读到。
         # 生产环境的连接池是热的，所以热池才是要测的那个现实
         await asyncio.gather(*(client.ping() for _ in range(8)))
-        harness['monkeypatch'].setattr(chat_module, 'redis_client', client)
+        harness['monkeypatch'].setattr(confirm_module, 'redis_client', client)
         try:
             return await scenario(client)
         finally:
@@ -149,9 +151,9 @@ class TestConfirmToken:
             yield SimpleNamespace(commit=commit, rollback=rollback)
 
         patch = harness['monkeypatch']
-        patch.setattr(chat_module, '_settle_confirm', settle)
-        patch.setattr(chat_module.tool_dispatcher, 'dispatch', dispatch)
-        patch.setattr(chat_module, 'async_db_session', session)
+        patch.setattr(confirm_module, '_settle', settle)
+        patch.setattr(confirm_module.tool_dispatcher, 'dispatch', dispatch)
+        patch.setattr(confirm_module, 'async_db_session', session)
 
         async def scenario(client):
             token = await _stage(client, owner=1)

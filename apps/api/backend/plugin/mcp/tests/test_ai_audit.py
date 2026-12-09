@@ -22,10 +22,10 @@ import pytest
 from sqlalchemy import func, select
 
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest
-from backend.plugin.ai.core.registry import _REGISTRY, ai_tool, load_builtin_tools
-from backend.plugin.ai.model import AiToolInvocation
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
+from backend.plugin.mcp.core.registry import _REGISTRY, ai_tool, load_builtin_tools
+from backend.plugin.mcp.model import AiToolInvocation
 
 _LONG_NAME = 'probe_' + 'x' * 80  # 列是 UniversalStr(64)
 

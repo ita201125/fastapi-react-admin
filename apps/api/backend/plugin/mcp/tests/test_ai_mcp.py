@@ -28,9 +28,9 @@ from backend.app.admin.model import Dept
 from backend.core.conf import settings
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.database.redis import RedisCli
-from backend.plugin.ai.enums import ToolInvocationStatus
-from backend.plugin.ai.hooks import MCP_PATH
-from backend.plugin.ai.model import AiMcpClient, AiToolInvocation
+from backend.plugin.mcp.enums import ToolInvocationStatus
+from backend.plugin.mcp.hooks import MCP_PATH
+from backend.plugin.mcp.model import AiMcpClient, AiToolInvocation
 
 _URL = MCP_PATH.removeprefix(settings.FASTAPI_API_V1_PATH)  # client 的 base_url 已带 /api/v1
 _MGMT = '/ai/mcp-clients'

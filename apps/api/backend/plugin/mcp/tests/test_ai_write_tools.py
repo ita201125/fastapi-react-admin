@@ -28,10 +28,10 @@ from backend.app.admin.model import Dept, User
 from backend.common.security.data_scope import _current_user
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.database.redis import RedisCli
-from backend.plugin.ai.core import dispatcher as dispatcher_module
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest
-from backend.plugin.ai.core.registry import _REGISTRY, ai_tool, load_builtin_tools
+from backend.plugin.mcp.core import dispatcher as dispatcher_module
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
+from backend.plugin.mcp.core.registry import _REGISTRY, ai_tool, load_builtin_tools
 
 
 async def _noop_audit(*_args: Any, **_kwargs: Any) -> None:  # ruff: ignore[unused-async]

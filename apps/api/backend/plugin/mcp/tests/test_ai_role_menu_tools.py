@@ -25,8 +25,8 @@ from sqlalchemy import select
 from backend.app.admin.crud.crud_menu import menu_dao
 from backend.app.admin.crud.crud_role import role_dao
 from backend.app.admin.model import Menu, Role, User
-from backend.plugin.ai.core.registry import _REGISTRY, load_builtin_tools
-from backend.plugin.ai.tests.test_ai_write_tools import (  # ruff: ignore[unused-import] —— _patch_audit 是 autouse fixture
+from backend.plugin.mcp.core.registry import _REGISTRY, load_builtin_tools
+from backend.plugin.mcp.tests.test_ai_write_tools import (  # ruff: ignore[unused-import] —— _patch_audit 是 autouse fixture
     _ctx,
     _dispatch,
     _patch_audit,

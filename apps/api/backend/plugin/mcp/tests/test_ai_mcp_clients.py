@@ -21,8 +21,8 @@ from starlette.testclient import TestClient
 from backend.core.conf import settings
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.middleware.opera_log_middleware import OperaLogMiddleware
-from backend.plugin.ai.hooks import MCP_PATH
-from backend.plugin.ai.model import AiMcpClient
+from backend.plugin.mcp.hooks import MCP_PATH
+from backend.plugin.mcp.model import AiMcpClient
 
 _MGMT = '/ai/mcp-clients'
 _URL = MCP_PATH.removeprefix(settings.FASTAPI_API_V1_PATH)

@@ -24,11 +24,11 @@ import pytest
 
 from pydantic import BaseModel, Field, ValidationError
 
-from backend.plugin.ai.core.dispatcher import _argument_problem, _error_text
-from backend.plugin.ai.core.events import ConfirmRequiredEvent, DeltaEvent, DoneEvent, ErrorEvent, ToolResultEvent
 from backend.plugin.ai.schema.conversation import ChatParam
 from backend.plugin.ai.service import chat_service as chat_module
 from backend.plugin.ai.service.chat_service import ChatService, _build_history, _settle_confirm
+from backend.plugin.mcp.core.dispatcher import _argument_problem, _error_text
+from backend.plugin.mcp.core.events import ConfirmRequiredEvent, DeltaEvent, DoneEvent, ErrorEvent, ToolResultEvent
 
 _USER = SimpleNamespace(id=1, is_superuser=True, is_staff=True, roles=[])
 

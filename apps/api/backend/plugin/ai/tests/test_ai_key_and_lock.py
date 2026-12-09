@@ -27,12 +27,12 @@ from starlette.testclient import TestClient
 from backend.common.exception import errors
 from backend.core.conf import settings
 from backend.database.redis import RedisCli
-from backend.plugin.ai.core.events import DeltaEvent, DoneEvent
 from backend.plugin.ai.model import AiProvider
 from backend.plugin.ai.service import chat_service as chat_module
 from backend.plugin.ai.service import provider_service as provider_module
 from backend.plugin.ai.service.chat_service import ChatService
 from backend.plugin.ai.service.provider_service import ai_provider_service
+from backend.plugin.mcp.core.events import DeltaEvent, DoneEvent
 from backend.tests.utils.data_change import engine
 from backend.utils.encrypt import AESCipher
 

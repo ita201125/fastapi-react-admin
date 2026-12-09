@@ -54,13 +54,15 @@ _PATCHED_SESSION_MODULES = (
     # 在生成器里用会在流到一半时撞 "session is closed"。代价就是这一条 ——
     # 它绕过了依赖注入，不补进这张表的话，跑测试会往**开发库**写对话和审计记录
     'backend.plugin.ai.service.chat_service',
+    # 写操作的本人确认（#513 从对话里拆出来）：SSE 生成器里自己开会话，同上
+    'backend.plugin.mcp.service.confirm_service',
     'backend.app.task.tasks.workflow.tasks',
     # 通知渠道路由（#166）：投递 worker 和渠道发送都自己开短会话（不在调用方事务里），跑测试要连测试库
     'backend.plugin.notification.service.delivery_service',
     'backend.plugin.notification.service.senders',
     # MCP 网关：鉴权要查用户、调用要开会话落审计，都不经过 FastAPI 的依赖注入
-    'backend.plugin.ai.mcp_gateway.auth',
-    'backend.plugin.ai.mcp_gateway.server',
+    'backend.plugin.mcp.gateway.auth',
+    'backend.plugin.mcp.gateway.server',
     # 能力开放的调用日志：响应发完之后在后台任务里落库，没有依赖注入可用
     'backend.plugin.open.service.api_log_service',
     'backend.plugin.open.service.webhook_delivery',

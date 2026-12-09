@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest
-from backend.plugin.ai.core.registry import _REGISTRY, ai_tool
-from backend.plugin.ai.tests.test_ai_security import _noop_audit, _user
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
+from backend.plugin.mcp.core.registry import _REGISTRY, ai_tool
+from backend.plugin.mcp.tests.test_ai_security import _noop_audit, _user
 
 
 def _broken_helper(*, dept_id: str) -> str:

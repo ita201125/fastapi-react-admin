@@ -19,10 +19,10 @@ import pytest
 
 from backend.database.db import create_database_async_engine, create_database_async_session, get_database_url
 from backend.database.redis import RedisCli
-from backend.plugin.ai.core import dispatcher as dispatcher_module
-from backend.plugin.ai.core.dispatcher import tool_dispatcher
-from backend.plugin.ai.core.ports import RunContext, ToolCallRequest
-from backend.plugin.ai.core.registry import _REGISTRY, load_builtin_tools
+from backend.plugin.mcp.core import dispatcher as dispatcher_module
+from backend.plugin.mcp.core.dispatcher import tool_dispatcher
+from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest
+from backend.plugin.mcp.core.registry import _REGISTRY, load_builtin_tools
 
 # 要连外网的工具不在这里跑（CI 没有外网，红了也说明不了代码的问题）
 _NEEDS_NETWORK = {'weather'}
