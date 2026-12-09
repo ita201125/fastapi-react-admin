@@ -63,7 +63,7 @@ fba add --path ./my_plugin.zip    # 或 --repo-url <git 地址>
 
 | 插件 | 是什么 | 类型 | 依赖 |
 |---|---|---|---|
-| `ai` | 1.2 的网页对话插件，1.3.0 起只剩给旧导入路径用的兼容别名，2.0 删 | 独立路由 | `mcp` |
+| `ai` | 1.2 的网页对话插件，1.3.0 起只剩给旧导入路径用的兼容别名，2.0 删 | 能力型（没有路由） | `mcp` |
 | `config` | [参数配置](/features/config-dict/) | 扩展 admin | |
 | `dict` | [数据字典](/features/config-dict/) | 扩展 admin | **必装**，不能卸载 |
 | `email` | 邮件发送 | 独立路由 | `plugin.toml` 只声明了 PostgreSQL 和 MySQL；它没有数据表 |
@@ -75,7 +75,7 @@ fba add --path ./my_plugin.zip    # 或 --repo-url <git 地址>
 | `sms` | 短信（阿里云 / 腾讯云） | 独立路由 | |
 | `workflow` | [审批流](/features/approval-workflow/) | 扩展 admin | `notification` |
 
-**扩展型**插件把路由并进已有的应用（比如 `config` 的接口落在 `/api/v1/sys/configs`），**独立路由型**插件自带一组路由。插件管理页上会把声明的前缀和实际挂载的地址都列出来。
+**扩展型**插件把路由并进已有的应用（比如 `config` 的接口落在 `/api/v1/sys/configs`），**独立路由型**插件自带一组路由。插件管理页上会把声明的前缀和实际挂载的地址都列出来。`[app]` 和 `[api]` 都不写的是**能力型**：不挂任何路由，只给别的插件提供代码、`hooks.py` 和扩展点，别的插件照样能 `depends_on` 它（[`validator.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/validator.py) 的 `CapabilityPluginConfigSchema`）。
 
 ## `plugin.toml` 字段
 
@@ -92,6 +92,7 @@ depends_on = ["notification"]     # 依赖的插件；不能依赖自己，成�
 [app]
 extend = "admin"                  # 扩展型：并进 backend.app.admin.api 的同名路径
 # router = ["v1"]                 # 独立路由型：从插件的 api/router.py 里取这些路由
+                                  # [app] 和 [api] 都不写 = 能力型，不挂路由
 
 [api.workflow]                    # 键名必须和 api/ 下的文件名一致
 prefix = "/workflow"
