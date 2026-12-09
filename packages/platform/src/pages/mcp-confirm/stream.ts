@@ -59,7 +59,6 @@ export async function streamSse(
   path: string,
   body: Record<string, unknown>,
   onEvent: (event: ConfirmEvent) => void,
-  signal?: AbortSignal,
 ): Promise<void> {
   const token = tokenStore.get()
   const response = await fetch(`${API_BASE}${path}`, {
@@ -70,7 +69,6 @@ export async function streamSse(
     },
     body: JSON.stringify(body),
     credentials: 'include',
-    signal,
   })
 
   if (!response.ok) {
