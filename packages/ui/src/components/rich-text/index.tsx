@@ -11,6 +11,7 @@ import TextAlign from "@tiptap/extension-text-align"
 
 import { cn } from "@admin/ui/lib/utils"
 
+import { ImagePreview, type PreviewImage } from "../image-preview"
 import { PROSE } from "./prose"
 import { RichTextToolbar } from "./toolbar"
 import {
@@ -406,10 +407,29 @@ export function RichTextViewer({
     [value]
   )
 
+  // 点正文里的图片打开看图浮层，同一段正文里的图左右翻。
+  // 只在自己这块 DOM 里找：多页签下隐藏页的 DOM 也在文档树里，全局 querySelector 会把别的页的图一起捞进来
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const [preview, setPreview] = React.useState<{ images: PreviewImage[]; index: number } | null>(null)
+  const onClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement
+    if (target.tagName !== "IMG" || !rootRef.current) return
+    const imgs = [...rootRef.current.querySelectorAll<HTMLImageElement>(".ProseMirror img")]
+    const index = imgs.indexOf(target as HTMLImageElement)
+    if (index < 0) return
+    setPreview({ images: imgs.map((im) => ({ src: im.currentSrc || im.src, alt: im.alt || undefined })), index })
+  }
+
   if (!value) return <p className={cn("text-sm text-muted-foreground", className)}>{t("暂无内容")}</p>
   return (
-    <div className={cn("text-sm", className)} data-testid={testId}>
+    <div ref={rootRef} className={cn("text-sm [&_.ProseMirror_img]:cursor-zoom-in", className)} data-testid={testId} onClick={onClick}>
       <EditorContent editor={editor} />
+      <ImagePreview
+        images={preview?.images ?? []}
+        index={preview?.index ?? null}
+        onIndexChange={(index) => setPreview((p) => (p ? { ...p, index } : p))}
+        onClose={() => setPreview(null)}
+      />
     </div>
   )
 }
