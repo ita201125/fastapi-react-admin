@@ -445,31 +445,32 @@ export const flows = {
     },
   },
   /**
-   * plugin/ai/core/dispatcher.py：工具清单按 user_has_perm / is_staff / AI_TOOL_DOMAINS 先过滤 → 执行时再查（幻觉、权限收回、只读入口 → denied）
-   * → mutating 工具先跑 preview（失败不出卡片）→ cf_ 令牌存 Redis 300 秒 → /tools/confirm 原子 DELETE 抢占后再分发；每次都写 ai_tool_invocation
+   * plugin/mcp/gateway/auth.py：委托 JWT（iss / aud / 有效期 / sub 对应用户名）或 M2M 凭据 + act_as；停用的人、超管（没显式允许）拒
+   * → plugin/mcp/core/dispatcher.py：工具清单按 user_has_perm / is_staff / MCP_TOOL_DOMAINS 先过滤 → 执行时再查（编造、权限收回、凭据不许写 → denied）
+   * → mutating 工具先跑 preview（失败不发链接）→ cf_ 令牌存 Redis 300 秒 → 本人在 /mcp/confirm 确认，原子 DELETE 抢占后再分发；每次都写 ai_tool_invocation
    */
   aiTool: {
     zh: {
       steps: [
-        { name: '交给模型前', sub: '按你的权限过滤工具清单', branch: { when: '你没权限', name: '模型看不到这个工具', sub: '只能回答做不了' } },
-        { name: '模型提议调用', sub: '它只是「建议者」' },
+        { name: '网关认身份', sub: '委托 JWT 或 M2M 凭据', branch: { when: '令牌不对 · 人停用', name: '401 / 403', sub: '协议层就拒掉' } },
+        { name: '列出工具', sub: '按被代表的人的权限过滤', branch: { when: '他没权限', name: '中枢看不到这个工具', sub: '只能回答做不了' } },
         { name: '执行前再查', sub: '同一套权限码和数据范围', branch: { when: '不该执行', name: '拒绝', sub: '记为「被拒绝」' } },
-        { name: '写操作先预演', sub: '和页面同一份校验', branch: { when: '预演不通过', name: '不弹确认卡片', sub: '原因转告给你' } },
-        { name: '你点确认', sub: '一次性令牌，300 秒有效', branch: { when: '过期 · 已用过', name: '确认失效', sub: '重新发起这个操作' } },
+        { name: '写操作先预演', sub: '和页面同一份校验', branch: { when: '预演不通过', name: '不发确认链接', sub: '原因回给中枢' } },
+        { name: '本人在网页确认', sub: '一次性链接，300 秒有效', branch: { when: '过期 · 不是本人', name: '确认失效', sub: '让中枢重新发起' } },
       ],
       end: { name: '执行并留审计', sub: '每次调用一行记录' },
-      caption: '只读工具没有预演和确认这两步，直接执行；MCP 网关调用的是同一条路，写操作要被代表的人本人在网页上确认',
+      caption: '只读工具没有预演和确认这两步，直接执行；确认链接只有被代表的那个人登录后能打开',
     },
     en: {
       steps: [
-        { name: 'Before the model', sub: 'Tools filtered by your permissions', branch: { when: 'No permission', name: 'Tool never shown', sub: 'It can only say no' } },
-        { name: 'Model proposes', sub: 'Only ever a suggestion' },
+        { name: 'Gateway auth', sub: 'Delegation JWT or M2M credential', branch: { when: 'Bad token · disabled', name: '401 / 403', sub: 'Refused before MCP' } },
+        { name: 'List tools', sub: "Filtered by that person's permissions", branch: { when: 'No permission', name: 'Tool never shown', sub: 'Hub can only say no' } },
         { name: 'Checked again', sub: 'Same codes and data scope', branch: { when: 'Not allowed', name: 'Denied', sub: 'Logged as denied' } },
-        { name: 'Writes preview first', sub: 'Same validation as the UI', branch: { when: 'Preview fails', name: 'No confirm card', sub: 'Reason relayed to you' } },
-        { name: 'You confirm', sub: 'One-time token, 300 s', branch: { when: 'Expired · used', name: 'Confirm invalid', sub: 'Start the action again' } },
+        { name: 'Writes preview first', sub: 'Same validation as the UI', branch: { when: 'Preview fails', name: 'No confirm link', sub: 'Reason sent to the hub' } },
+        { name: 'Person confirms', sub: 'One-time link, 300 s', branch: { when: 'Expired · not them', name: 'Confirm invalid', sub: 'Hub starts it again' } },
       ],
       end: { name: 'Run and audited', sub: 'One row per call' },
-      caption: 'Read-only tools skip the preview and confirm steps; the MCP gateway takes the same path, and its writes must be confirmed on the web by the person being represented',
+      caption: 'Read-only tools skip the preview and confirm steps; only the represented person, signed in, can open the confirm link',
     },
   },
   /**

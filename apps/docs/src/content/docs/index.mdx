@@ -1,10 +1,10 @@
 ---
 title: FastAPI + React 19 中后台底座
-description: 开源中后台底座，FastAPI + React 19 + shadcn/ui：Web、桌面、手机三端同一个 monorepo，权限细到数据行、多页签保留状态、审批流、不越权的 AI 助手，支持 PostgreSQL / SQL Server / MySQL。
+description: 开源中后台底座，FastAPI + React 19 + shadcn/ui：Web、桌面、手机三端同一个 monorepo，权限细到数据行、多页签保留状态、审批流、经 MCP 接入 agent 中枢且不越权，支持 PostgreSQL / SQL Server / MySQL。
 template: splash
 hero:
   title: 中后台底座，<br/>像榫卯一样<span class="shine">咬合</span>。
-  tagline: 基于 FastAPI 与 React 19 的开源中后台底座。Web、桌面、手机三端同一个 monorepo，AI 改一个接口，前后端一次改完；行级数据权限、审批流、AI 助手这些每个系统都要做的，已经做好了。
+  tagline: 基于 FastAPI 与 React 19 的开源中后台底座。Web、桌面、手机三端同一个 monorepo，AI 改一个接口，前后端一次改完；行级数据权限、审批流、MCP 接入这些每个系统都要做的，已经做好了。
   actions:
     - text: 快速开始
       link: getting-started/quick-start/
@@ -138,7 +138,7 @@ AI 让要做的系统越来越多，可每个新系统开头都在重复登录�
   <FeatureLine title="性能有实测" href="getting-started/performance/">默认 2 个 worker 约 190 次请求/秒、p95 约 70 毫秒，并发 64 零失败；附测试条件和复测脚本</FeatureLine>
   <FeatureLine title="多页签保状态" href="features/multi-tab/">基于 React 19 的 Activity，填了一半的表单、翻到的页码，切回来都还在</FeatureLine>
   <FeatureLine title="审批流" href="features/approval-workflow/">表单设计器 + 流程树，或签 / 会签、退回、转交、加签、超时处理</FeatureLine>
-  <FeatureLine title="不越权的 AI 助手" href="features/ai-assistant/">以当前用户的身份调用工具，写操作先预览、确认后才执行，全程留审计</FeatureLine>
+  <FeatureLine title="经 MCP 接入 agent 中枢" href="features/ai-assistant/">中枢以当前登录的人的身份调用工具，写操作只能发起、本人在网页确认才执行，全程留审计</FeatureLine>
   <FeatureLine title="大文件上传" href="features/file-storage/">本地磁盘或 S3 兼容存储，秒传、分片并发、刷新后断点续传</FeatureLine>
   <FeatureLine title="数据库三选一" href="features/databases/">PostgreSQL、SQL Server、MySQL，同一套代码、同一条迁移链</FeatureLine>
   <FeatureLine title="开放接口" href="features/open-api/">AK/SK 签名、限流、调用日志，Python / Node / Java SDK 与 Webhook</FeatureLine>

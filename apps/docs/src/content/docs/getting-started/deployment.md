@@ -62,7 +62,7 @@ bash prod.sh up
 - [ ] `TOKEN_SECRET_KEY` 用 `python -c "import secrets;print(secrets.token_urlsafe(32))"` 新生成，不要从别的环境复制
 - [ ] `CORS_ALLOWED_ORIGINS` 写成你真实的访问地址；前面有 nginx 或负载均衡时配好 `TRUSTED_PROXIES`，否则限流和 IP 白名单看到的都是代理的地址
 - [ ] 在界面上配 SMTP 授权码等参数密钥的，配好 `CONFIG_ENCRYPT_SECRET_KEY`（`python -c "import secrets;print(secrets.token_hex(32))"` 生成并备份）—— 没配时保存会报错；**从 1.1.0 升级、库里已有这类值时没配它，迁移会中止**，见[从 1.1.0 升级](/reference/upgrade/#升级到-111-及以后)
-- [ ] 用到 AI 助手、对象存储、群机器人、开放平台的，配好各自的加密密钥（`AI_ENCRYPT_SECRET_KEY`、`STORAGE_ENCRYPT_SECRET_KEY`、`NOTIFICATION_ENCRYPT_SECRET_KEY`、`OPEN_SECRET_KEY`）—— 没配时保存相应配置会直接报错，不会存明文
+- [ ] 用到对象存储、群机器人、开放平台的，配好各自的加密密钥（`STORAGE_ENCRYPT_SECRET_KEY`、`NOTIFICATION_ENCRYPT_SECRET_KEY`、`OPEN_SECRET_KEY`）—— 没配时保存相应配置会直接报错，不会存明文
 - [ ] 用到审批的 AI 预审 / 填单 / 设计器生成的，配好 `LLM_BASE_URL`（带 `/v1`）、`LLM_API_KEY`、`LLM_MODEL` —— 没配时这几个功能会提示「管理员还没有配置模型」
 - [ ] 数据库连接数够用：每个进程最多占 `DATABASE_POOL_SIZE + DATABASE_POOL_MAX_OVERFLOW`（默认 10 + 20）个连接，api 的 worker 数和 celery worker 进程数加起来乘上它，不能超过数据库的 `max_connections`，否则高峰期请求报 `too many clients` 失败。加 worker 前先算一下，不够就调小这两个值或调大数据库上限
 - [ ] 配好 `DATA_CHANGE_CHAIN_KEY`（`python -c "import os;print(os.urandom(32).hex())"`），并和数据库分开保管。数据变更记录的签名链靠它防篡改，留空时谁都能重算签名；**设了就别换**

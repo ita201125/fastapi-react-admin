@@ -48,7 +48,7 @@ See [Logs and audit](/en/features/audit-logs/).
 ## Secrets and credentials
 
 - **Secrets saved in the UI are encrypted at rest**: AI model API keys, object storage keys, group-bot webhook URLs, the SMTP authorization code in system config and so on, each with its own encryption key. Without that key, saving is **refused**; it never falls back to plain text.
-- **Read APIs don't return plain text**: config secrets only say whether they're set, and model keys are masked.
+- **Read APIs don't return plain text**: config secrets only say whether they're set, and an MCP credential's token is shown once when issued and only its hash is stored.
 - **Data change records note only that a sensitive field changed**, not its content.
 
 What you need to do: set the encryption keys, and `DATA_CHANGE_CHAIN_KEY` for the audit signatures, before going live; see the [go-live checklist](/en/getting-started/deployment/#checklist-before-going-live).

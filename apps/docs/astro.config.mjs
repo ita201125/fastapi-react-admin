@@ -81,7 +81,7 @@ export default defineConfig({
     starlight({
       title: 'fastapi-react-admin',
       description:
-        '开源中后台底座，FastAPI + React 19 + shadcn/ui：行级数据权限、保状态多页签、审批流、不越权的 AI 助手，支持 PostgreSQL / SQL Server / MySQL。',
+        '开源中后台底座，FastAPI + React 19 + shadcn/ui：行级数据权限、保状态多页签、审批流、经 MCP 接入 agent 中枢且不越权，支持 PostgreSQL / SQL Server / MySQL。',
       logo: { src: './src/assets/logo.svg' },
       favicon: '/favicon.svg',
       // 主题和后台同一套：Inter / JetBrains Mono 自托管（不走 Google Fonts —— 国内打不开），品牌紫见 theme.css
