@@ -74,7 +74,7 @@ if (inFlight.current && s?.conversationId === conversationId && prev.some((b) =>
 同一个 issue 的另一半：`fetch()` / `reader.read()` 直接 reject 时 `send` 原来没有 catch，
 气泡永远「思考中」（硬纪律 9）；流正常关了却没收到 `done` / `error` 也一样。现在两种都落成一句报错。
 
-**实测证据**：E2E `ai-chat-stream.spec.ts` 三条（切会话 · 断网 · 无 done），2026-11-18 本机实跑（Chromium + PostgreSQL 私有库）全过。
+**实测证据**：E2E ai-chat-stream.spec.ts 三条（切会话 · 断网 · 无 done），2026-11-18 本机实跑（Chromium + PostgreSQL 私有库）全过。
 
 ### 🔴 确认流也要按卡片找气泡，不能写「最后一条」（#372）
 
@@ -83,7 +83,7 @@ if (inFlight.current && s?.conversationId === conversationId && prev.some((b) =>
 **根因**：#329 只修了 `send` 那条流；`confirmTool` 的 `applyEvent(event)` 不带目标，`onError` 同样，默认落最后一条。
 **修法**：落点抽成 `bubble-target.ts: targetBubbleIndex`，对话流按 `bubbleId`、确认流按卡片的 `token` 找，**没有「不给就写最后一条」的默认值** ——
 目标是必填参数，以后再加一条流也绕不过去。找不到（卡片不在眼前）就丢弃。
-**实测证据**（2026-11-18，Chromium + PostgreSQL 私有库）：E2E `ai-chat-stream.spec.ts`「确认途中切到另一个会话」通过；
+**实测证据**（2026-11-18，Chromium + PostgreSQL 私有库）：E2E ai-chat-stream.spec.ts「确认途中切到另一个会话」通过；
 把 `token` 分支改回 `bubbles.length - 1`，同一条当场红（`确认流的报错` 在乙里出现了 1 次）。单测 `bubble-target.test.ts` 3 条。
 
 ## 会话列表必须按时间分段
@@ -136,7 +136,7 @@ if (inFlight.current && s?.conversationId === conversationId && prev.some((b) =>
 （代码审查翻出来的）。再点一次是安全的：令牌一次性，执行过的只会回 `confirm_expired`。所以「过期」单独一种结果，**不说「没执行」**
 （可能是连接断在执行之后、或者别的页面已经确认过）。`streamChat` 把 HTTP 失败也报成 error 事件，靠 `code` 是不是纯数字区分。
 
-E2E `ai-chat-confirm.spec.ts`（对话和确认两个 SSE 接口用 `page.route` 固定返回）。「没送到」那条：第一次 `route.abort`、第二次 502、
+E2E ai-chat-confirm.spec.ts（对话和确认两个 SSE 接口用 `page.route` 固定返回）。「没送到」那条：第一次 `route.abort`、第二次 502、
 第三次成功，按钮一直在、第三次变「已执行」—— 在旧代码上「过期」和「没送到」两条红。⚠️ 这个 spec 里假的对话流慢了 1.5 秒，
 注释说「瞬间返回的话新会话的历史后到、把气泡盖掉，那是假接口造出来的时序」—— **说错了，那是真 bug**，见下面「新会话的第一句被当场拒掉」（#499）。
 
@@ -162,7 +162,7 @@ E2E `ai-chat-confirm.spec.ts`（对话和确认两个 SSE 接口用 `page.route`
 
 **症状**：还没有会话时发第一句，后端在开流之前就回了 429（限流）/ 401 / 网关 5xx —— 「发得太快了」一闪就没，
 右边回到欢迎页，左栏多了一条叫这句话的会话。真后端的限流就是**瞬间**回的，所以这是用户每次都会撞上的路径。
-E2E `ai-chat-limit.spec.ts` 原来把 429 故意慢放 1.5 秒绕开了它，注释还把它说成「假接口造出来的时序」。
+E2E ai-chat-limit.spec.ts 原来把 429 故意慢放 1.5 秒绕开了它，注释还把它说成「假接口造出来的时序」。
 
 **根因**：会话 ID 要等一次路由导航才回流到 `conversationId`，而被拒的流在那之前就结束了 —— `inFlight` / `stream` 已经清空。
 `conversationId` 一换，回放 effect 走「换了会话、历史还没回来，先清空」；历史回来是空数组（被拒的那一轮没落库），也照样盖掉。
@@ -176,7 +176,7 @@ E2E `ai-chat-limit.spec.ts` 原来把 429 故意慢放 1.5 秒绕开了它，注
 `history-merge.test.ts` 5 条：去掉「接上 localOnly」3 条红；历史没回来时一律清空 1 条红。
 
 **实测证据**（2026-12-03，Chromium + PostgreSQL 私有库，开发服务器）：探针用例把 429 改成当场回，旧代码 6/6 红（6 轮全是欢迎页）。
-修后 `ai-chat-limit.spec.ts`（已改成当场回 429）`--repeat-each=10 --workers=4` 20/20 过；只把 `use-chat-session.ts` 换回 main，3 轮全红。
+修后 ai-chat-limit.spec.ts（已改成当场回 429）`--repeat-each=10 --workers=4` 20/20 过；只把 `use-chat-session.ts` 换回 main，3 轮全红。
 
 ## 🔴 会话 ID「碰巧是整数」时，地址栏读回来的 `c` 是 number（#499）
 
@@ -185,4 +185,4 @@ E2E `ai-chat-limit.spec.ts` 原来把 429 故意慢放 1.5 秒绕开了它，注
 `c` 成了 number，`c.id === activeId`、`stream.conversationId === conversationId`、按 id 拼的 query key 全对不上 ——
 流结束后 `invalidateQueries(messages(字符串 id))` 也碰不到页面在看的 `messages(数字 id)`，所以失败现场里 429 之后**没有**再取一次消息。
 红不红只看这次建出来的 ID：失败那 4 轮的 ID 全是「最短十进制写法就是它自己」的那种（`…038400`），通过的（`…687616`）都不是。
-**守卫**：`ai-chat-limit.spec.ts` 第二条把建会话的返回钉成这样一个 ID，只把 `search-params.ts` 换回 main 时 3/3 红（红在「发得太快了」找不到，和最初的失败一样）。
+**守卫**：ai-chat-limit.spec.ts 第二条把建会话的返回钉成这样一个 ID，只把 `search-params.ts` 换回 main 时 3/3 红（红在「发得太快了」找不到，和最初的失败一样）。

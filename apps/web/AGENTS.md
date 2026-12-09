@@ -151,4 +151,4 @@ HTTPS 生产配置另外显式设 `COOKIE_SECURE=true`（生产示例已开启�
 
 **实测证据**（2026-12-03）：`scripts/tests/search-params.test.mjs`（`pnpm test:ci`，Node 22 直接 import 这份 .ts）5 条；
 换回 `parseSearchWith(parseValue)` 红 2 条（「整的」ID 解析成 number · 写出去读不回来），另一条断言 qss 的 `toValue` 真会把那批 ID 转成 number（前提不成立时提醒回来看）。
-E2E `ai-chat-limit.spec.ts` 第二条把会话 ID 钉成 `2239776241832038400`，只换回旧解析时 3/3 红。
+当时还有一条 E2E（ai-chat-limit 第二条，把会话 ID 钉成 `2239776241832038400`，只换回旧解析时 3/3 红），#514 随网页对话删了。
