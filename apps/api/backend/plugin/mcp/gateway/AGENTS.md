@@ -1,6 +1,6 @@
-# plugin/ai/mcp_gateway —— 外部系统替人发起时的那道人工确认与身份边界
+# plugin/mcp/gateway —— 外部系统替人发起时的那道人工确认与身份边界
 
-> 这份文件是 [AI 插件分册](../AGENTS.md) 的**子分册**（网关的装配、限流、凭据表在那一份的「MCP 网关」一节）。
+> 这份文件是 [MCP 插件分册](../AGENTS.md) 的**子分册**（网关的装配、限流、凭据表在那一份的「MCP 网关」一节）。
 > 跨模块纪律在根分册；新增结论写进离代码最近的分册。
 
 ## 🔴 `AI_CONFIRM_MUTATING_TOOLS = false` 只免得了「本人在场」时的确认（#314）
@@ -10,7 +10,7 @@
 `server.py` 的注释写着「开了 allow_write 也只走到预演 + 确认令牌」，那句话只在开关为 true 时成立。
 **根因**：`core/dispatcher.py` 只看开关，不看是谁在发话。
 **修法**：`RunContext.user_present`（被代表的人此刻就在这个会话里亲手发话）。dispatcher 判
-`(开关 or not ctx.user_present) and not pre_approved`；只有网页对话（`chat_service` 的 `/stream`）置 `True`，
+`(开关 or not ctx.user_present) and not pre_approved`；只有网页对话（AI 插件 `chat_service` 的 `/stream`）置 `True`，
 MCP 显式置 `False`。🔴 **默认 `False`（fail-closed）**：以后加的入口忘了设，结果是照样要确认，而不是悄悄放开写操作。
 
 ## 🔴 发凭据的人自己要够格：`allow_superuser` / `act_as` 的 `*` / 点名的人 / 换令牌（#314）
