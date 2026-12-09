@@ -95,7 +95,7 @@ const col = createColumnHelper<typeof features, ToolInvocation>()
  * 查询区照 `log-opera` 那一套（QueryBar + DataTable）——它和操作日志是同一类页面，
  * 长得一样就该行为一样，自己另造一套轻量筛选只会多出第三种脾气。
  */
-export function AiToolLogPage({
+export function McpToolLogPage({
   search = {},
   onSearchChange,
 }: {

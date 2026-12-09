@@ -12,7 +12,7 @@ import { api } from '../../api-client/client'
 import { ApiError } from '../../api-client/errors'
 import { streamChat, type AgentEvent } from '../ai-chat/api'
 
-export type AiConfirmSearch = { token?: string }
+export type McpConfirmSearch = { token?: string }
 
 type Pending = { tool: string; preview: string; channel: string | null; expires_in: number }
 
@@ -23,12 +23,12 @@ type Pending = { tool: string; preview: string; channel: string | null; expires_
  * 打开这个链接、点确认，操作才会执行（后端校验令牌归属，别人打开只看到「不属于你」）。
  * 所以页面只做两件事：把「会变成什么」原样摆出来，给一个确认按钮。
  */
-export function AiConfirmPage({ search = {} }: { search?: AiConfirmSearch; onSearchChange?: (n: AiConfirmSearch) => void }) {
+export function McpConfirmPage({ search = {} }: { search?: McpConfirmSearch; onSearchChange?: (n: McpConfirmSearch) => void }) {
   const { t } = useTranslation()
   const token = search.token
   const pending = useQuery({
     queryKey: ['ai-confirm', token],
-    queryFn: () => api.GET<Pending>(`/api/v1/ai/chat/tools/confirm/${token}`),
+    queryFn: () => api.GET<Pending>(`/api/v1/mcp/confirm/${token}`),
     enabled: !!token,
     retry: false,
     // 令牌一次性：确认之后再取就是 404，别让窗口重新聚焦时把成功页刷成「已过期」
@@ -41,7 +41,7 @@ export function AiConfirmPage({ search = {} }: { search?: AiConfirmSearch; onSea
     if (!token) return
     setRunning(true)
     try {
-      await streamChat('/api/v1/ai/chat/tools/confirm', { token }, (e: AgentEvent) => {
+      await streamChat('/api/v1/mcp/confirm', { token }, (e: AgentEvent) => {
         if (e.type === 'tool_result') setResult({ ok: e.ok, text: e.summary })
         if (e.type === 'error') setResult({ ok: false, text: e.message })
       })

@@ -42,7 +42,7 @@ export const toolLogKeys = { all: ['ai-tool-log'] as const }
 export function toolLogsQuery(qs: string) {
   return queryOptions({
     queryKey: [...toolLogKeys.all, qs],
-    queryFn: () => api.GET<PageData<ToolInvocation>>(`/api/v1/ai/tools/logs?${qs}`),
+    queryFn: () => api.GET<PageData<ToolInvocation>>(`/api/v1/mcp/tools/logs?${qs}`),
     placeholderData: (prev: PageData<ToolInvocation> | undefined) => prev,
   })
 }

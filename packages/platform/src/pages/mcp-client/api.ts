@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import { api, type PageData } from '../../api-client/client'
 
 /**
- * MCP 凭据：外部系统（pis-agent、Claude Desktop…）经 `/api/v1/ai/mcp` 调 AI 工具时用的身份。
+ * MCP 凭据：外部系统（pis-agent、Claude Desktop…）经 `/api/v1/mcp` 调 AI 工具时用的身份。
  *
  * 🔴 **接口永远不下发令牌，也不下发哈希** —— 只有 `token_hint`（前几位，用来辨认是哪一把）。
  * 明文只出现在新建 / 重新生成那一次的响应里（`IssuedToken`），关掉弹窗就再也拿不到。
@@ -48,7 +48,7 @@ export const mcpClientKeys = {
 export function mcpClientsQuery() {
   return queryOptions({
     queryKey: mcpClientKeys.list(),
-    queryFn: () => api.GET<PageData<McpClient>>('/api/v1/ai/mcp-clients?page=1&size=100'),
+    queryFn: () => api.GET<PageData<McpClient>>('/api/v1/mcp/clients?page=1&size=100'),
   })
 }
 
@@ -56,7 +56,7 @@ export function useCreateMcpClient() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: McpClientBody & { client_id: string }) =>
-      api.POST<IssuedToken>('/api/v1/ai/mcp-clients', { body }),
+      api.POST<IssuedToken>('/api/v1/mcp/clients', { body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: mcpClientKeys.all }),
   })
 }
@@ -65,7 +65,7 @@ export function useUpdateMcpClient() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: McpClientBody }) =>
-      api.PUT(`/api/v1/ai/mcp-clients/${id}`, { body }),
+      api.PUT(`/api/v1/mcp/clients/${id}`, { body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: mcpClientKeys.all }),
   })
 }
@@ -73,7 +73,7 @@ export function useUpdateMcpClient() {
 export function useRotateMcpClient() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api.POST<IssuedToken>(`/api/v1/ai/mcp-clients/${id}/rotate`),
+    mutationFn: (id: string) => api.POST<IssuedToken>(`/api/v1/mcp/clients/${id}/rotate`),
     onSuccess: () => qc.invalidateQueries({ queryKey: mcpClientKeys.all }),
   })
 }
@@ -81,7 +81,7 @@ export function useRotateMcpClient() {
 export function useDeleteMcpClient() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api.DELETE(`/api/v1/ai/mcp-clients/${id}`),
+    mutationFn: (id: string) => api.DELETE(`/api/v1/mcp/clients/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: mcpClientKeys.all }),
   })
 }

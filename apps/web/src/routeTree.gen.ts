@@ -27,6 +27,9 @@ import { Route as AuthEmbeddedNameRouteImport } from './routes/_auth/embedded/$n
 import { Route as AuthLogChangeRouteImport } from './routes/_auth/log/change'
 import { Route as AuthLogLoginRouteImport } from './routes/_auth/log/login'
 import { Route as AuthLogOperaRouteImport } from './routes/_auth/log/opera'
+import { Route as AuthMcpClientRouteImport } from './routes/_auth/mcp/client'
+import { Route as AuthMcpConfirmRouteImport } from './routes/_auth/mcp/confirm'
+import { Route as AuthMcpToolLogRouteImport } from './routes/_auth/mcp/tool-log'
 import { Route as AuthMonitorOnlineRouteImport } from './routes/_auth/monitor/online'
 import { Route as AuthMonitorRedisRouteImport } from './routes/_auth/monitor/redis'
 import { Route as AuthMonitorServerRouteImport } from './routes/_auth/monitor/server'
@@ -143,6 +146,21 @@ const AuthLogLoginRoute = AuthLogLoginRouteImport.update({
 const AuthLogOperaRoute = AuthLogOperaRouteImport.update({
   id: '/log/opera',
   path: '/log/opera',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthMcpClientRoute = AuthMcpClientRouteImport.update({
+  id: '/mcp/client',
+  path: '/mcp/client',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthMcpConfirmRoute = AuthMcpConfirmRouteImport.update({
+  id: '/mcp/confirm',
+  path: '/mcp/confirm',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthMcpToolLogRoute = AuthMcpToolLogRouteImport.update({
+  id: '/mcp/tool-log',
+  path: '/mcp/tool-log',
   getParentRoute: () => AuthRoute,
 } as any)
 const AuthMonitorOnlineRoute = AuthMonitorOnlineRouteImport.update({
@@ -309,6 +327,9 @@ export interface FileRoutesByFullPath {
   '/log/change': typeof AuthLogChangeRoute
   '/log/login': typeof AuthLogLoginRoute
   '/log/opera': typeof AuthLogOperaRoute
+  '/mcp/client': typeof AuthMcpClientRoute
+  '/mcp/confirm': typeof AuthMcpConfirmRoute
+  '/mcp/tool-log': typeof AuthMcpToolLogRoute
   '/monitor/online': typeof AuthMonitorOnlineRoute
   '/monitor/redis': typeof AuthMonitorRedisRoute
   '/monitor/server': typeof AuthMonitorServerRoute
@@ -356,6 +377,9 @@ export interface FileRoutesByTo {
   '/log/change': typeof AuthLogChangeRoute
   '/log/login': typeof AuthLogLoginRoute
   '/log/opera': typeof AuthLogOperaRoute
+  '/mcp/client': typeof AuthMcpClientRoute
+  '/mcp/confirm': typeof AuthMcpConfirmRoute
+  '/mcp/tool-log': typeof AuthMcpToolLogRoute
   '/monitor/online': typeof AuthMonitorOnlineRoute
   '/monitor/redis': typeof AuthMonitorRedisRoute
   '/monitor/server': typeof AuthMonitorServerRoute
@@ -406,6 +430,9 @@ export interface FileRoutesById {
   '/_auth/log/change': typeof AuthLogChangeRoute
   '/_auth/log/login': typeof AuthLogLoginRoute
   '/_auth/log/opera': typeof AuthLogOperaRoute
+  '/_auth/mcp/client': typeof AuthMcpClientRoute
+  '/_auth/mcp/confirm': typeof AuthMcpConfirmRoute
+  '/_auth/mcp/tool-log': typeof AuthMcpToolLogRoute
   '/_auth/monitor/online': typeof AuthMonitorOnlineRoute
   '/_auth/monitor/redis': typeof AuthMonitorRedisRoute
   '/_auth/monitor/server': typeof AuthMonitorServerRoute
@@ -455,6 +482,9 @@ export interface FileRouteTypes {
     | '/log/change'
     | '/log/login'
     | '/log/opera'
+    | '/mcp/client'
+    | '/mcp/confirm'
+    | '/mcp/tool-log'
     | '/monitor/online'
     | '/monitor/redis'
     | '/monitor/server'
@@ -502,6 +532,9 @@ export interface FileRouteTypes {
     | '/log/change'
     | '/log/login'
     | '/log/opera'
+    | '/mcp/client'
+    | '/mcp/confirm'
+    | '/mcp/tool-log'
     | '/monitor/online'
     | '/monitor/redis'
     | '/monitor/server'
@@ -551,6 +584,9 @@ export interface FileRouteTypes {
     | '/_auth/log/change'
     | '/_auth/log/login'
     | '/_auth/log/opera'
+    | '/_auth/mcp/client'
+    | '/_auth/mcp/confirm'
+    | '/_auth/mcp/tool-log'
     | '/_auth/monitor/online'
     | '/_auth/monitor/redis'
     | '/_auth/monitor/server'
@@ -715,6 +751,27 @@ declare module '@tanstack/react-router' {
       path: '/log/opera'
       fullPath: '/log/opera'
       preLoaderRoute: typeof AuthLogOperaRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/_auth/mcp/client': {
+      id: '/_auth/mcp/client'
+      path: '/mcp/client'
+      fullPath: '/mcp/client'
+      preLoaderRoute: typeof AuthMcpClientRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/_auth/mcp/confirm': {
+      id: '/_auth/mcp/confirm'
+      path: '/mcp/confirm'
+      fullPath: '/mcp/confirm'
+      preLoaderRoute: typeof AuthMcpConfirmRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/_auth/mcp/tool-log': {
+      id: '/_auth/mcp/tool-log'
+      path: '/mcp/tool-log'
+      fullPath: '/mcp/tool-log'
+      preLoaderRoute: typeof AuthMcpToolLogRouteImport
       parentRoute: typeof AuthRoute
     }
     '/_auth/monitor/online': {
@@ -937,6 +994,9 @@ interface AuthRouteChildren {
   AuthLogChangeRoute: typeof AuthLogChangeRoute
   AuthLogLoginRoute: typeof AuthLogLoginRoute
   AuthLogOperaRoute: typeof AuthLogOperaRoute
+  AuthMcpClientRoute: typeof AuthMcpClientRoute
+  AuthMcpConfirmRoute: typeof AuthMcpConfirmRoute
+  AuthMcpToolLogRoute: typeof AuthMcpToolLogRoute
   AuthMonitorOnlineRoute: typeof AuthMonitorOnlineRoute
   AuthMonitorRedisRoute: typeof AuthMonitorRedisRoute
   AuthMonitorServerRoute: typeof AuthMonitorServerRoute
@@ -982,6 +1042,9 @@ const AuthRouteChildren: AuthRouteChildren = {
   AuthLogChangeRoute: AuthLogChangeRoute,
   AuthLogLoginRoute: AuthLogLoginRoute,
   AuthLogOperaRoute: AuthLogOperaRoute,
+  AuthMcpClientRoute: AuthMcpClientRoute,
+  AuthMcpConfirmRoute: AuthMcpConfirmRoute,
+  AuthMcpToolLogRoute: AuthMcpToolLogRoute,
   AuthMonitorOnlineRoute: AuthMonitorOnlineRoute,
   AuthMonitorRedisRoute: AuthMonitorRedisRoute,
   AuthMonitorServerRoute: AuthMonitorServerRoute,
