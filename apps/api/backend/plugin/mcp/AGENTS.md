@@ -1,7 +1,7 @@
 # plugin/mcp —— MCP 能力接入（工具 · 安全闸门 · 外部系统凭据 · 写操作本人确认）
 
 > 应用级插件，#513 从 `plugin/ai` 拆出来：这边以后不做 Agent，只通过 MCP 把能力提供给 agent 中枢（总览 #510）。
-> 接口路径暂时还在 `/api/v1/ai/*`（MCP 网关 `/api/v1/ai/mcp`），换路径、改配置键名是 #521 的事；网关的确认与身份边界在
+> 接口在 `/api/v1/mcp/*`（网关 `/api/v1/mcp`），旧路径 `/api/v1/ai/*` 并存到 2.0（#521）；网关的确认与身份边界在
 > [`gateway` 子分册](gateway/AGENTS.md)，dispatcher 的失败分支在 [`core` 子分册](core/AGENTS.md)。
 >
 > 这份文件是 [`apps/api` 分册](../../../AGENTS.md) 的**子分册**，Claude Code 读到本目录下的
@@ -24,9 +24,7 @@
 | `service/confirm_service.py` + `api/v1/confirm.py` | 写操作本人确认（网页对话用 `on_settled` 挂回调把结果写回卡片） |
 | `model/`（`ai_mcp_client` · `ai_tool_invocation`，表名不改） | 外部系统凭据 · 工具调用审计 |
 
-⚠️ **菜单 / 权限码还在 AI 插件的种子里**（`plugin/ai/sql/*/init_snowflake.sql`），本插件的 `init_snowflake.sql` 只有一句
-`select 1;`：插件有 `model/` 就必须带 init / destroy 脚本，而脚本校验器只收 `select / insert / …` 开头的语句（注释单独成段也会被拒）。
-#521 把菜单搬过来时换掉。
+⚠️ 插件有 `model/` 就必须带 init / destroy 脚本，而脚本校验器只收 `select / insert / …` 开头的语句（注释单独成段也会被拒）。
 
 ## 🔴 工具权限判定必须跟 `rbac_verify` 同步改
 
@@ -298,16 +296,16 @@ SQLAlchemy 把整个事务标成待回滚，这一轮对话里后面每个工具
 - 🔴 **确认必须回到我们自己的网页。** MCP 规范的 elicitation form 模式是客户端问用户 —— 客户端可以代答，
   我们验证不了是人点的。网页确认要求那个人的登录会话：外部系统**声明**的身份，到这一步才被本人兑现
 - 确认令牌里存了 `channel` 和 `preview`：确认页读得出「会变成什么」，执行那行审计仍记作 `mcp:<client>`
-- `GET /ai/chat/tools/confirm/{token}` 只读、不消费令牌，**只给令牌主人看**（链接会经过外部系统、
+- `GET /mcp/confirm/{token}`（旧路径 `/ai/chat/tools/confirm/{token}`）只读、不消费令牌，**只给令牌主人看**（链接会经过外部系统、
   聊天记录，别人拿到只得到 403，看不到预演）
-- 被代表的人没有 `ai:chat:use` 就点不了网页确认 —— 网关提前拒绝并说明，不发一个永远点不了的链接
+- ~~被代表的人没有 `ai:chat:use` 就点不了网页确认~~ —— #521 起确认只要登录（见下面「#521」一节），网关那道预检删了
 - 🔴 **确认令牌带字母前缀 `cf_`。** 令牌会进网页链接的 search，而路由层对 search 值跑 `JSON.parse`
   （`apps/web/src/lib/search-params.ts` 只把「超安全范围的纯整数」保成字符串）。纯十六进制恰好只含
   数字和一个 `e` 时（`123e4567…`）会被解析成数字，确认页拿到的令牌就不对 —— 表现是一句查不出原因的
   「已过期」。实测 `JSON.parse('123e45')` 是 number
 - 确认页把 403 / 404 当终态：只给说明、不给「重试」（令牌一次性，重试永远不会成功）
 
-**实测证据**：`TestWriteViaWebConfirm` 4 条（MCP 只预演库里不多东西 → 查看预演不消费 → 网页确认才建出来、
+**实测证据**（#521 之前）：`TestWriteViaWebConfirm` 4 条（MCP 只预演库里不多东西 → 查看预演不消费 → 网页确认才建出来、
 审计 channel 对 · 别人的令牌 403 且看不到预演 · 无 `ai:chat:use` 不发链接 · 写工具只在开了 allow_write 时上清单）。
 **变异检验** 5 处各打红：没开写权限也放行到确认 · 预演接口不验归属 · 确认时丢 channel · 不预检 `ai:chat:use` ·
 令牌不带前缀。浏览器全流程 6 项通过（MCP 返回链接 → 确认页显示预演和来源 → 点确认 → 部门建出 → 再开同一链接提示已处理）。
@@ -389,3 +387,27 @@ SQLAlchemy 把整个事务标成待回滚，这一轮对话里后面每个工具
 ## 工具失败怎么收场 → [`core` 子分册](core/AGENTS.md)
 
 失败要回滚该工具自己的写入（#315）· 失败原因不能是 `str(e)`、数据库异常带 SQL 和参数（#372）。改 `core/dispatcher.py` 的失败分支之前先读那一份。
+
+## 兼容层（#521）：配置键 · 接口路径 · 菜单权限码，旧的都并存到 2.0
+
+| | 新 | 旧（照样能用） |
+|---|---|---|
+| 网关 | `/api/v1/mcp` | `/api/v1/ai/mcp` |
+| 管理接口 | `/api/v1/mcp/{tools,clients,confirm}` | `/api/v1/ai/{tools,mcp-clients,chat/tools/confirm}`（契约里标 deprecated） |
+| 配置键 | `MCP_ENABLED` · `MCP_RATE_PER_MINUTE` · `MCP_TOOL_DOMAINS` · `MCP_WEB_BASE_URL` · `MCP_CONFIRM_TOKEN_EXPIRE_SECONDS` · `MCP_CONFIRM_REDIS_PREFIX` | 同名换成 `AI_MCP_*` / `AI_TOOL_DOMAINS` / `AI_WEB_BASE_URL` / `AI_CONFIRM_*` |
+| 权限码 | `mcp:client:{list,add,edit,del}` · `mcp:log:list` | 迁移里改名（同一批菜单 ID，角色授权跟着走），不并存 |
+
+- 🔴 **新键名的默认值写在 `conf.py`，不能写进 `plugin.toml`**：toml 里写了，新键就永远在 `model_fields_set` 里，
+  分不出部署方有没有自己设，只在 `.env` 写了旧键的部署升级后被 toml 的默认值盖掉 —— `AI_MCP_ENABLED=true` 的网关静默关掉。
+  `_legacy_mcp_keys`（after 校验器）：没设新键、设了旧键 → 用旧键；都设了以新键为准；用到旧键启动时告警
+- 🔴 **改了 `sys_menu.perms`，要清用户快照**：`fba:user:<id>` 里缓存着角色 → 菜单 → 权限码，迁移碰不到 Redis，
+  不清的话升级后 30 分钟（`TOKEN_EXPIRE_SECONDS`）里 MCP 两页全是 403。`hooks.py: clear_stale_user_snapshots` 启动时清一次、记标记
+- 🔴 **确认只要登录 + 令牌是他的**，不再要 `ai:chat:use`：那是网页对话的权限码，#514 删对话之后谁都没有它，确认就永远点不了。
+  放宽是安全的 —— 确认是本人批准他自己本来就有权做的事，执行时 dispatcher 照样按他的权限码 / 数据范围 / `is_staff` 重新判
+- `ai_tool_invocation.conversation_id` 可空，MCP 调用记空（原来写 0 占位）；升级前发出去的令牌里存的 `'0'` 照样当成没有会话
+- 「MCP 接入」顶层菜单（`McpAccess`）只在雪花主键模式下由迁移补；自增模式下两项留在「AI 助手」下面，照样能用
+
+**实测证据**（2026-12-09，PostgreSQL 私有库）：`test_mcp_settings.py` 3 条（真走 `Settings()` 读环境变量）—— 变异「不接旧键」「旧键盖过新键」各自红；
+`TestBothPaths` 新旧网关路径各调一次 `tools/list` 都是 200；`test_the_represented_person_needs_no_extra_permission_to_confirm` 用没有 `ai:chat:use` 的 `test`
+在新旧两个确认路径上看预演、点确认都成功。迁移在测试库上 `upgrade` → `downgrade -1` → `upgrade`：可空性 YES ↔ NO、索引在、
+两项的父级在「AI 助手」和「MCP 接入」之间来回、权限码来回改名。SQL Server / MySQL 只过了离线编译那条守卫，真库靠 CI。

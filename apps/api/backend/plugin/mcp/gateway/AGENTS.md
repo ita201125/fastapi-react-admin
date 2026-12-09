@@ -15,7 +15,7 @@ MCP 显式置 `False`。🔴 **默认 `False`（fail-closed）**：以后加的�
 
 ## 🔴 发凭据的人自己要够格：`allow_superuser` / `act_as` 的 `*` / 点名的人 / 换令牌（#314）
 
-**症状**：被授予 `ai:mcp:add` / `edit` 的非超管管理员能发一份 `allow_superuser=true` + `act_as=["*"]` 的凭据，
+**症状**：被授予 `mcp:client:add` / `edit` 的非超管管理员能发一份 `allow_superuser=true` + `act_as=["*"]` 的凭据，
 再带 `X-Acting-User: admin` 调网关 —— 以超管身份跑全部只读工具，不受他自己的数据范围限制。
 **根因**：`service/mcp_client_service.py: _check` 只校验「用户名存在、工具存在」。
 **修法**：`_check_grantable(act_as, allow_superuser, operator)`，非超管：`allow_superuser` 和 `*` 不能设；
