@@ -6,6 +6,8 @@ class UserSocialType(StrEnum):
 
     github = 'Github'
     google = 'Google'
+    # 通用 OIDC（#528）：客户自己的 IdP。sid 存 `issuer#sub`，换了 IdP 不会撞上另一家的同号用户
+    oidc = 'OIDC'
 
 
 class UserSocialAuthType(StrEnum):

@@ -195,11 +195,13 @@ export function useReauthUrl() {
 
 /**
  * `backend/plugin/oauth2/enums.py: UserSocialType` —— 注意值是**首字母大写**的
- * `'Github'` / `'Google'`，接口按这个全等匹配，写成小写会 422。
+ * `'Github'` / `'Google'` / `'OIDC'`，接口按这个全等匹配，写成小写会 422。
  */
 export const SOCIAL_SOURCES = [
   { source: 'Github', label: 'GitHub' },
   { source: 'Google', label: 'Google' },
+  // 通用 OIDC（#528）：客户自己的 IdP。名字用服务端配的（`socialLabel`），没配才叫「企业账号」
+  { source: 'OIDC', label: '企业账号' },
 ] as const
 
 export type SocialSource = (typeof SOCIAL_SOURCES)[number]['source']

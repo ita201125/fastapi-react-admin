@@ -190,6 +190,8 @@ error:
     email_owner_bound_other: The user with this email is already bound to another {source} account. Sign in with that account, or unbind it in your profile first
     illegal_state_operation: 'Illegal operation: invalid OAuth2 state'
     last_login_unbind_forbidden: This account has no password. Unlinking its last third-party account would lock you out, so set a password first
+    oidc_disabled: Enterprise account sign-in is not configured
+    oidc_failed: Enterprise account sign-in failed. Please try again later, or contact your administrator if it keeps failing
     reauth_mismatch: The {source} account you authorized is not the one linked to you; verification failed
     reauth_not_bound: No {source} account is linked to you, so it cannot be used to verify your identity
     reauth_not_needed: This account already has a password. Change it by entering the current password

@@ -45,6 +45,7 @@ import { ThemeMenu } from "@/components/theme-menu"
 import { BRAND } from "@/lib/brand"
 import { DesktopServerForm, DesktopServerLine, needsDesktopServer } from "@/routes/_guest/-desktop-server"
 import { MfaStep } from "@/routes/_guest/-mfa-step"
+import { OidcSignIn, useOidcVisible } from "@/routes/_guest/-oidc-sign-in"
 import { PasskeySignIn } from "@/routes/_guest/-passkey-sign-in"
 import { PublicNotices } from "@/routes/_guest/-public-notices"
 import { SignInBrandPanel, SignInBrandStrip } from "@/routes/_guest/-sign-in-brand"
@@ -113,6 +114,7 @@ function SignInPage() {
   const qc = useQueryClient()
   const router = useRouter()
   const navigate = useNavigate()
+  const oidcVisible = useOidcVisible()
   const search = Route.useSearch()
   const [method, setMethod] = React.useState<Method>("password")
   // 惰性初始化而不是 useRef(...).current —— 后者是在 render 里读 ref
@@ -576,8 +578,9 @@ function SignInPage() {
                 </form>
               </TabsContent>
             </Tabs>
-            {/* 通行密钥：两种登录方式下面都有，不用先输用户名 */}
-            <PasskeySignIn onDone={enter} />
+            {/* 企业账号（#528）和通行密钥：两种登录方式下面都有，不用先输用户名，共用一条「或者」 */}
+            <OidcSignIn />
+            <PasskeySignIn onDone={enter} bare={oidcVisible} />
             </>
             )}
 

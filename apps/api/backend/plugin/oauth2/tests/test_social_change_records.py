@@ -72,6 +72,17 @@ def _social_records(client: TestClient, token_headers: dict[str, str], uid: str)
     return list(reversed(res['data']['items']))
 
 
+def _social_total(client: TestClient, token_headers: dict[str, str], uid: str) -> int:
+    """记录总数，不是一页的条数：admin 的绑定记录会越积越多（OIDC 那组也在它上面绑 / 解绑），一页 50 条会封顶"""
+    res = client.get(
+        '/logs/changes',
+        headers=token_headers,
+        params={'entity_type': 'user', 'entity_id': uid, 'field': 'socials', 'size': 1},
+    ).json()
+    assert res['code'] == 200, res
+    return int(res['data']['total'])
+
+
 def _socials(record: dict[str, Any]) -> dict[str, Any]:
     return next(c for c in record['changes'] if c['field'] == 'socials')
 
@@ -80,7 +91,7 @@ def test_binding_and_unbinding_land_on_the_user(
     client: TestClient, token_headers: dict[str, str], admin_id: str
 ) -> None:
     assert 'Github' not in client.get('/oauth2/me/bindings', headers=token_headers).json()['data'], '前置：没绑过'
-    before = len(_social_records(client, token_headers, admin_id))
+    before = _social_total(client, token_headers, admin_id)
 
     client.portal.call(_bind_through_callback, admin_id)
     *_, bound = _social_records(client, token_headers, admin_id)
@@ -100,4 +111,4 @@ def test_binding_and_unbinding_land_on_the_user(
     assert unbound['actor_name'] == 'admin' and unbound['source'] == 'web'
     assert _socials(unbound)['removed'] == [{'id': 'Github', 'label': 'GitHub'}]
     assert _socials(unbound)['added'] == []
-    assert len(_social_records(client, token_headers, admin_id)) == before + 2
+    assert _social_total(client, token_headers, admin_id) == before + 2

@@ -191,6 +191,8 @@ error:
     email_owner_bound_other: 这个邮箱对应的用户已经绑定了另一个 {source} 账号。请用那个账号登录，或先在个人中心解绑
     illegal_state_operation: 非法操作，OAuth2 状态信息无效
     last_login_unbind_forbidden: 这个账号还没有密码，解绑最后一个第三方账号之后就再也登不进来了。请先设置密码再解绑
+    oidc_disabled: 没有配置企业账号登录
+    oidc_failed: 企业账号登录失败，请稍后重试；一直失败请联系管理员
     reauth_mismatch: 授权回来的 {source} 账号不是绑定在你名下的那一个，身份验证未通过
     reauth_not_bound: 你还没有绑定 {source} 账号，不能用它验证身份
     reauth_not_needed: 这个账号已经有密码了，修改密码请输入当前密码

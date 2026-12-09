@@ -15,6 +15,10 @@ register_audited_set(
     member='source',
     field='socials',
     label='第三方账号',
-    member_labels={UserSocialType.github.value: 'GitHub', UserSocialType.google.value: 'Google'},
+    member_labels={
+        UserSocialType.github.value: 'GitHub',
+        UserSocialType.google.value: 'Google',
+        UserSocialType.oidc.value: '企业账号',
+    },
     active='deleted',
 )

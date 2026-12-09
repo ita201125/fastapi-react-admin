@@ -1,8 +1,9 @@
 # OAuth2
 
-OAuth 2.0 第三方登录插件，支持 GitHub、Google 等社交平台登录
+OAuth 2.0 第三方登录插件，支持 GitHub、Google 等社交平台登录，以及对接客户自己的 IdP（通用 OIDC）
 
 - 支持 GitHub、Google 第三方登录
+- 支持企业账号登录：任何标准 OIDC 身份系统（Entra ID / Okta / ADFS / Keycloak / 自建的…），本系统只做登录方
 - 支持第三方账号绑定与解绑
 - 支持登录回跳和绑定回跳配置
 
@@ -67,6 +68,48 @@ OAUTH2_FRONTEND_BINDING_REDIRECT_URI: str
 OAUTH2_AUTO_REGISTER=true
 OAUTH2_AUTO_REGISTER_ROLE='STAFF'   # sys_role.code；找不到 / 已停用就拒绝登录，不会退回别的角色
 ```
+
+## 企业账号登录（通用 OIDC，#528）
+
+客户已经有自己的身份系统时，员工用公司账号直接登录本系统。本系统是 OIDC 的**登录方（RP）**，不搭、不运营 IdP。
+**`OAUTH2_OIDC_ISSUER` 没配 = 关闭**（登录页不出按钮）。
+
+请对方 IdP 的管理员登记一个客户端：
+
+| 对方要的 | 填什么 |
+|---|---|
+| 协议 / 授权方式 | OIDC · 授权码（`authorization_code`），要刷新可以加 `refresh_token`（本系统不用） |
+| 回调地址（redirect_uri） | `OAUTH2_OIDC_REDIRECT_URI`，默认 `http://127.0.0.1:8088/api/v1/oauth2/oidc/callback`，生产换成后端的公网地址，**和登记的一字不差** |
+| scope | 至少 `openid`；昵称 / 邮箱多半要再加对方的 scope（标准是 `profile email`） |
+
+拿到 client_id / secret 后写进 `backend/.env`：
+
+```env
+OAUTH2_OIDC_ISSUER='https://idp.example.com'      # 对方发现文档里的 issuer，一字不差（末尾的 / 也算）
+OAUTH2_OIDC_CLIENT_ID='...'
+OAUTH2_OIDC_CLIENT_SECRET='...'
+OAUTH2_OIDC_SCOPES='["openid","profile","email"]'  # 按对方支持的写，请求了不认识的会 invalid_scope
+OAUTH2_OIDC_DISPLAY_NAME='公司账号'                 # 登录页按钮上的名字，空 = 「企业账号」
+# 可选：自动建号时用户名 / 昵称取哪个 claim（默认 preferred_username / name）
+# OAUTH2_OIDC_USERNAME_CLAIM='preferred_username'
+# OAUTH2_OIDC_NICKNAME_CLAIM='name'
+# 对方不让调用户信息接口时关掉，只用 id_token 里的
+# OAUTH2_OIDC_FETCH_USERINFO=false
+```
+
+端点、令牌端点的认证方式、支不支持 PKCE 都从对方的发现文档（`{issuer}/.well-known/openid-configuration`）读，不用配。
+
+**怎么认人**：按「issuer + 对方的用户 ID（`sub`）」认。第一次登录对不上本地用户时同 GitHub / Google：
+邮箱对方明确说验证过（`email_verified: true`）且和某个用户相同就关联到他，否则按 `OAUTH2_AUTO_REGISTER`（默认拒绝）。
+更稳的做法是让用户先用账号密码登录，到个人中心「第三方账号」里绑定企业账号。**角色不从 IdP 来**，照旧由管理员分配。
+
+**已知的限制**：
+- 只支持配一个 IdP
+- 登出只登出本系统，不通知 IdP（对方那边还是登录状态，下次点按钮直接进来）
+- 对方停用了一个账号，本系统要等这个人下次用企业账号登录时才知道；已经登录着的会话照常到期
+- 桌面端不显示这个按钮
+
+**只认自定义 scope、不支持 PKCE 的 IdP**：`OAUTH2_OIDC_SCOPES` 按对方支持的写（比如 `["openid","userinfo"]`），PKCE 不用配 —— 对方发现文档里没声明 S256 就不发。
 
 ## 使用方式
 
