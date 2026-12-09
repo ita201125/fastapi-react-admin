@@ -25,7 +25,7 @@ export function TokenDialog({ issued, onClose }: { issued: IssuedToken | null; o
   const { t } = useTranslation()
   // 🔴 按 API_BASE 拼，不是 `window.location.origin`：开发期前后端不同端口（8888 / 8088），
   // 用页面自己的地址会给出一个对方系统根本连不上的 URL。生产同源时 API_BASE 为空，回落到页面地址
-  const endpoint = `${API_BASE || window.location.origin}/api/v1/ai/mcp`
+  const endpoint = `${API_BASE || window.location.origin}/api/v1/mcp`
   return (
     <Dialog open={issued !== null} onOpenChange={(o) => !o && onClose()} disablePointerDismissal>
       <DialogContent showCloseButton={false} className="sm:max-w-lg">

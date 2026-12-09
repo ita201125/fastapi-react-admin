@@ -99,9 +99,9 @@ _TODO_SCAN = 100
 @ai_tool(
     name='wf_todo_list',
     description=(
-        '列出「待我审批」的单：标题、摘要、发起人、当前步骤、是否加急。'
-        'back=true 的是别人退回给我、要我改完重新提交的申请（back_by 谁退的、back_reason 原因），'
-        '不能用 wf_approve 同意，要告诉用户去审批中心修改后重新提交。'
+        '列出「待被代表的用户审批」的单：标题、摘要、发起人、当前步骤、是否加急。'
+        'back=true 的是别人退回给他、要他改完重新提交的申请（back_by 谁退的、back_reason 原因），'
+        '不能用 wf_approve 同意，要告诉他去本系统的审批中心修改后重新提交。'
         '用户问「我有哪些待办 / 有什么要我批的 / 张三那张请假在不在我这」时用它。'
         'keyword 可以是几个词、用空格分开（如「孙强 报销」），每个词都要在标题 / 摘要 / 发起人里出现；'
         '拿不准就不带 keyword，看全部。'
@@ -148,7 +148,7 @@ async def wf_todo_list(db: AsyncSession, ctx: RunContext, keyword: str | None = 
 @ai_tool(
     name='wf_instance_detail',
     description=(
-        '看一张审批单：填了什么、走到哪一步、你现在能对它做什么（can_do）。字段已经按你的权限裁过，'
+        '看一张审批单：填了什么、走到哪一步、被代表的用户现在能对它做什么（can_do）。字段已经按被代表的用户的权限裁过，'
         f'看不到的字段不在里面，不要猜。{_ID_HINT}'
     ),
     domain='workflow',
@@ -221,7 +221,7 @@ async def _preview_approve(db: AsyncSession, ctx: RunContext, instance_id: str, 
 @ai_tool(
     name='wf_approve',
     description=(
-        f'以你本人的身份同意一张待你审批的单。会先请你确认再执行。opinion 只填用户的原话，用户没说就不填。{_ID_HINT}'
+        f'以被代表的用户本人的身份，同意一张正等他审批的单。opinion 只填用户的原话，用户没说就不填。{_ID_HINT}'
     ),
     domain='workflow',
     mutating=True,
@@ -246,7 +246,7 @@ async def _preview_reject(db: AsyncSession, ctx: RunContext, instance_id: str, o
 @ai_tool(
     name='wf_reject',
     description=(
-        '以你本人的身份驳回一张待你审批的单（整张单结束）。会先请你确认再执行。'
+        '以被代表的用户本人的身份，驳回一张正等他审批的单（整张单结束）。'
         '🔴 opinion 必须是用户自己说的驳回理由原话：用户没说理由就先问他，'
         '不要替他拟、不要改写、不要填「未提供」之类的占位话。'
         f'{_ID_HINT}'
@@ -289,7 +289,7 @@ async def _preview_transfer(
 @ai_tool(
     name='wf_transfer',
     description=(
-        '把一张待你审批的单转交给别人办（他替你审）。会先请你确认再执行。'
+        '把一张正等被代表的用户审批的单转交给别人办（别人替他审）。'
         'to_user 直接填用户说的名字（用户名或昵称都行），重名时工具会列出候选。'
         f'{_ID_HINT}'
     ),

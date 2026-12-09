@@ -1,0 +1,107 @@
+# MCP 能力接入
+
+把本系统的能力通过 [MCP](https://modelcontextprotocol.io/)（Streamable HTTP，无状态）提供给 agent 中枢（如 Yuxi、LibreChat、Claude Desktop）。
+本系统**不做 Agent**：理解意图、决定调哪个系统、对话都在中枢；这边只负责「以某个用户的身份、在他的权限内」把事办了，
+权限码 / 数据范围 / 审计 / 写操作本人确认全在这边判（`core/dispatcher.py`），中枢绕不过去。
+
+## 接入
+
+| | |
+|---|---|
+| 地址 | `POST {后端}/api/v1/mcp`（1.2 及以前是 `/api/v1/ai/mcp`，并存到 2.0） |
+| 凭据 | 「MCP 接入 → MCP 凭据」页里发（`Authorization: Bearer <令牌>`，令牌只在发的那一刻显示一次） |
+| 代表谁 | 请求头 `X-Acting-User: <本系统用户名>`，必须在凭据的「可代表的用户」里；默认不能代表超级管理员 |
+| 开关 | `.env` 里 `MCP_ENABLED=true`（旧键 `AI_MCP_ENABLED` 照样认，到 2.0） |
+
+`.env` 里能改的（默认值在 `backend/core/conf.py`，**不要**写进 `plugin.toml`，见分册「兼容层」）：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `MCP_ENABLED` | `false` | 网关总开关，关着是 404 |
+| `MCP_RATE_PER_MINUTE` | `120` | 每份凭据每分钟的请求上限（按凭据，不按 IP；凭据上可单独覆盖） |
+| `MCP_TOOL_DOMAINS` | `["system","role","dept","menu","user","log","workflow"]` | 开放的工具域 |
+| `MCP_WEB_BASE_URL` | `http://localhost:8888` | 前端地址，写操作的确认链接拼在它后面 |
+| `MCP_CONFIRM_TOKEN_EXPIRE_SECONDS` | `300` | 确认链接多久失效 |
+
+服务端在 `initialize` 里给出 `instructions`（这是哪个系统、以谁的身份、写操作怎么确认），中枢同时接好几个系统时靠它分清「部门」「角色」是哪家的。
+
+## 身份与权限
+
+- 每次调用都以 `X-Acting-User` 那个用户的身份执行：工具清单只列他有权限的（`tools/list` 因人而异），数据按他的数据范围过滤，
+  账号 / 部门 / 角色停用了就代表不了
+- 凭据上还能再收窄（工具白名单、是否允许写）；凭据只能收窄，不能越过被代表的人本身的权限
+- 每次调用都落审计（`ai_tool_invocation`，入口记成 `mcp:<凭据标识>`），被拒绝的也记，「MCP 接入 → 调用日志」里看
+
+## 写操作：只能发起，本人确认才执行
+
+凭据开了「允许写操作」，写工具才会出现在清单里。调用写工具**不会立刻执行**：返回一段预演和一个确认链接
+（`{MCP_WEB_BASE_URL}/mcp/confirm?token=cf_…`，旧的 `/ai/confirm?token=…` 也能打开）。中枢要把链接交给被代表的那个人，
+他登录本系统网页、看过预演、点确认，才真正执行。链接只给他本人用（别人打开是 403，看不到内容）、只能用一次、过期作废。
+确认只要登录，不要额外的权限码；执行时照样按他的权限重新判。
+
+> 这一步刻意不用 MCP 的 elicitation（客户端问用户）：那个回答中枢可以代答，这边验证不了是不是本人点的。
+
+## 工具
+
+参数后面带 `?` 的是可选的。所有 ID 都是**字符串**（雪花 ID，超出 JS 安全整数），原样回传，不要当数字处理。
+
+| 工具 | 域 | 读 / 写 | 要求的权限码 | 参数 |
+|---|---|---|---|---|
+| `dept_create` | dept | 写 | `sys:dept:add` | `name`: string、`code`: string、`parent_id`?: string、`leader`?: string、`sort`?: integer |
+| `dept_list` | dept | 读 | `sys:dept:list` | `name`?: string、`code`?: string、`status`?: integer |
+| `dept_rename` | dept | 写 | `sys:dept:edit` | `dept_id`: string、`new_name`: string |
+| `dept_set_leader` | dept | 写 | `sys:dept:edit` | `dept_id`: string、`leader`: string |
+| `data_change_history` | log | 读 | `log:change:list` | `name`?: string、`entity_type`?: string、`field`?: string、`actor`?: string、`recent_days`?: integer |
+| `login_log_list` | log | 读 | `log:login:list` | `username`?: string、`status`?: integer、`ip`?: string、`recent_hours`?: integer、`event`?: string |
+| `opera_log_list` | log | 读 | `log:opera:list` | `username`?: string、`status`?: integer、`ip`?: string、`recent_hours`?: integer |
+| `menu_create` | menu | 写 | `sys:menu:add` | `title`: string、`type`: string、`parent_id`?: string、`path`?: string、`perms`?: string、`link`?: string、`icon`?: string、`sort`?: integer、`name`?: string |
+| `menu_list` | menu | 读 | `sys:menu:list` | `title`?: string、`status`?: integer |
+| `menu_set_status` | menu | 写 | `sys:menu:edit` | `menu_id`: string、`enabled`: boolean |
+| `role_create` | role | 写 | `sys:role:add` | `name`: string、`code`: string、`remark`?: string |
+| `role_list` | role | 读 | `sys:role:list` | — |
+| `role_rename` | role | 写 | `sys:role:edit` | `role_id`: string、`new_name`: string |
+| `role_set_status` | role | 写 | `sys:role:edit` | `role_id`: string、`enabled`: boolean |
+| `role_update_menus` | role | 写 | `sys:role:menu:edit` | `role_id`: string、`grant_menu_ids`?: array、`revoke_menu_ids`?: array |
+| `system_health_check` | system | 读 | `—` | — |
+| `system_whoami` | system | 读 | `—` | — |
+| `user_list` | user | 读 | `sys:user:list` | `username`?: string、`phone`?: string、`dept_id`?: integer、`status`?: integer |
+| `wf_approve` | workflow | 写 | `—` | `instance_id`: string、`opinion`?: string |
+| `wf_instance_detail` | workflow | 读 | `—` | `instance_id`: string |
+| `wf_reject` | workflow | 写 | `—` | `instance_id`: string、`opinion`: string |
+| `wf_todo_list` | workflow | 读 | `—` | `keyword`?: string |
+| `wf_transfer` | workflow | 写 | `—` | `instance_id`: string、`to_user`: string、`opinion`?: string |
+
+审批（`workflow` 域）的工具不挂权限码：能不能办由审批单本身的「能力信封」判（这张单在不在他手上），和网页上的审批中心一样。
+
+### 返回结构
+
+`tools/call` 的结果是一段文本，内容是 JSON（下面是它的形状）。🔴 **超过 4000 字会被截断**（末尾附「结果过长已截断，共 N 字符」），
+列表类工具另有条数上限、带 `truncated` 标志 —— 拿到 `truncated: true` 时缩小查询条件再查，不要当成全部。
+
+| 工具 | 形状 |
+|---|---|
+| `system_whoami` | `{id, username, nickname, is_superuser, is_staff, dept, roles: [str]}` |
+| `system_health_check` | `{app, version, database, redis}` |
+| `user_list` | `{total_returned, truncated, users: [{id, username, nickname, dept, status, is_superuser, last_login_time}]}`（不返回手机号、邮箱） |
+| `dept_list` | `[{id, code, name, parent_id, leader_id, leader_name, status, sort, children: [同形状]}]` |
+| `role_list` | `[{id, name, code, status, remark}]` |
+| `menu_list` | `[{id, title, name, type, path, perms, status, parent_id, children: [同形状]}]`（`type`：0 目录 · 1 菜单 · 2 按钮 · 3 外链） |
+| `login_log_list` | `{window_hours, total_returned, truncated, logs: [{username, event, status, ip, location, browser, os, msg, login_time}]}` |
+| `opera_log_list` | `{window_hours, total_returned, truncated, logs: [{username, title, method, path, status, code, cost_time_ms, opera_time}]}` |
+| `data_change_history` | `{objects: [{type, name, id}], total_returned, truncated, records: [{time, object, object_id, action, actor, source, changes: [{field, old, new}]}]}`（手机号、邮箱、密码只说改过，不给值） |
+| `wf_todo_list` | `{total, items: [{instance_id, title, summary, initiator, step, urgent, arrived_time, back, back_by, back_reason}], hint?, note?}` |
+| `wf_instance_detail` | `{instance_id, title, status, workflow, initiator, submitted_time, fields: [{label, value}], can_do: [str]}`（按他的权限裁过字段） |
+| 写工具（预演） | 一段文字：要做什么 + 确认链接 |
+| 写工具（确认后） | `dept_create` `{name, code, parent_id}` · `dept_rename` `{dept_id, old_name, new_name}` · `dept_set_leader` `{dept_id, dept_name, leader}` · `role_create` `{name, code}` · `role_rename` `{role_id, old_name, new_name}` · `role_set_status` `{role_id, name, status}` · `role_update_menus` `{role_id, added, removed}` · `menu_create` `{title, type, name, path, perms}` · `menu_set_status` `{menu_id, title, perms, status}` · `wf_approve` / `wf_reject` / `wf_transfer` `{instance_id, action, done}` |
+
+时间一律是带时区的 ISO 8601（`2026-12-09T10:00:00+08:00`）。
+
+## 兼容承诺
+
+工具名、参数名、返回里的字段**只加不删、不改含义**；真要破坏就换一个工具名，旧的并存一个 minor（同开放接口的约定，根 `CLAUDE.md`「1.0 起的兼容约定」）。
+网关路径、配置键的新旧对照见分册（`AGENTS.md`「兼容层」）。
+
+## 加一个工具
+
+在自己插件的 `ai_tools.py` 里写（MCP 插件扫描各插件的 `ai_tools.py`），装饰器 `from backend.plugin.mcp.core.registry import ai_tool`。
+写工具要提供预演函数，必须走 dispatcher；规则和踩过的坑见 [`AGENTS.md`](AGENTS.md)。描述写成中枢能单独读懂的话：不说「我 / 你 / 当前页面」，说「被代表的用户」。

@@ -39,6 +39,7 @@ from backend.plugin.mcp.core.ports import RunContext, ToolCallRequest, ToolSchem
 from backend.plugin.mcp.core.registry import all_tools, get_tool, tools_in_domains
 from backend.plugin.mcp.enums import ToolInvocationStatus
 from backend.plugin.status import get_plugin_enable
+from backend.utils.serializers import stringify_unsafe_ints
 
 # 结果摘要落库/回给模型时的长度上限。工具可能返回几百行数据，
 # 原样塞回对话历史会把上下文撑爆（而且下一轮还要再发一遍）。
@@ -149,7 +150,9 @@ def _stringify(result: Any) -> str:
         text = result
     else:
         try:
-            text = json.dumps(result, ensure_ascii=False, default=str)
+            # 🔴 超出 JS 安全整数的 int 转成字符串（硬纪律 6，同 HTTP 接口的编码层）：工具里漏了一处 ID
+            # （`dept_list` 嵌套的 `leader_id` 就漏过），接在后面的 JS 客户端 / 中枢解析时静默丢精度（#522）
+            text = json.dumps(stringify_unsafe_ints(result), ensure_ascii=False, default=str)
         except (TypeError, ValueError):
             text = str(result)
     if len(text) > _RESULT_MAX_CHARS:
@@ -411,7 +414,7 @@ class ToolDispatcher:
         `channel` / `preview` 一起存：MCP 发起的写操作要在**网页**上确认，确认页得能
         读出「会变成什么」；执行时的审计也要还记得是哪个外部系统发起的。
         """
-        # 🔴 带字母前缀：MCP 发起的写操作会把令牌放进网页链接（`/ai/confirm?token=…`），而路由层对
+        # 🔴 带字母前缀：MCP 发起的写操作会把令牌放进网页链接（`/mcp/confirm?token=…`），而路由层对
         # search 值跑 JSON.parse（`apps/web/src/lib/search-params.ts`）。纯十六进制恰好只含数字和一个 e
         # 时（`123e4567…`）会被解析成数字，确认页拿到的令牌就不对了 —— 表现是一句查不出原因的「已过期」
         token = f'cf_{uuid.uuid4().hex}'

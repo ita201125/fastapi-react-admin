@@ -1,9 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
-import { requirePerm } from "@admin/platform/auth/guards"
-
+/** 旧地址（#522 之前的菜单路径），书签 / 旧标签页还会打开它。2.0 删 */
 export const Route = createFileRoute("/_auth/ai/mcp-client")({
-  beforeLoad: requirePerm("mcp:client:list"),
-  staticData: { title: "MCP 凭据" },
+  beforeLoad: () => {
+    throw redirect({ to: "/mcp/client", replace: true })
+  },
   component: () => null,
 })

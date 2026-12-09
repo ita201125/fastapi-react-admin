@@ -366,7 +366,7 @@ class TestWriteViaWebConfirm:
     def _stage(self, client: TestClient) -> tuple[dict[str, Any], str]:
         result = _call(client, 'dept_create', {'name': 'MCP 写操作测试', 'code': self._CODE})
         text = result['content'][0]['text']
-        match = re.search(r'/ai/confirm\?token=(\S+)', text)
+        match = re.search(r'/mcp/confirm\?token=(\S+)', text)
         return result, match.group(1) if match else ''
 
     @staticmethod

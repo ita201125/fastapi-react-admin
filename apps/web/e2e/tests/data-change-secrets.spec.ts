@@ -34,16 +34,16 @@ test.describe("带密钥对象的变更记录", () => {
 
   test("MCP 凭据：卡片右上角的「变更记录」—— 换过的令牌只显示「已修改」", async ({ authedPage: page, api }) => {
     const clientId = `e2e-dcs-${Date.now().toString(36)}`
-    const issued = (await api.post("/api/v1/ai/mcp-clients", {
+    const issued = (await api.post("/api/v1/mcp/clients", {
       client_id: clientId,
       name: "E2E 审计凭据",
       act_as: ["test"],
     })) as { id: string; mcp_token: string }
     try {
-      const rotated = (await api.post(`/api/v1/ai/mcp-clients/${issued.id}/rotate`, {})) as { mcp_token: string }
+      const rotated = (await api.post(`/api/v1/mcp/clients/${issued.id}/rotate`, {})) as { mcp_token: string }
 
-      await page.goto("/ai/mcp-client")
-      await page.locator('[data-tab="/_auth/ai/mcp-client"]').getByTestId(`mcp-client-history-${clientId}`).click()
+      await page.goto("/mcp/client")
+      await page.locator('[data-tab="/_auth/mcp/client"]').getByTestId(`mcp-client-history-${clientId}`).click()
       const sheet = page.getByTestId("data-change-sheet")
       const records = sheet.getByTestId("data-change-record")
       await expect(records).toHaveCount(2)
@@ -51,7 +51,7 @@ test.describe("带密钥对象的变更记录", () => {
       await expect(sheet).not.toContainText(issued.mcp_token)
       await expect(sheet).not.toContainText(rotated.mcp_token)
     } finally {
-      await api.del(`/api/v1/ai/mcp-clients/${issued.id}`).catch(() => undefined)
+      await api.del(`/api/v1/mcp/clients/${issued.id}`).catch(() => undefined)
     }
   })
 })

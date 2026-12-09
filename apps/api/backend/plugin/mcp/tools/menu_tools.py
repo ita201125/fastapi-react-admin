@@ -26,7 +26,18 @@ from backend.plugin.mcp.core.registry import ai_tool
     perm='sys:menu:list',
 )
 async def menu_list(db: AsyncSession, title: str | None = None, status: int | None = None) -> list[dict[str, Any]]:
-    return await menu_service.get_tree(db=db, title=title, status=status)
+    return [_menu_node(node) for node in await menu_service.get_tree(db=db, title=title, status=status)]
+
+
+#: `menu_list` 每个节点给出去的字段（#522：写进对接文档，以后只加不删）。原来原样给整行（图标、组件、
+#: 缓存开关、内部列都在里面），整棵树一下就超过 4000 字被截断，中枢拿到的是半截 JSON
+_MENU_FIELDS = ('id', 'title', 'name', 'type', 'path', 'perms', 'status', 'parent_id')
+
+
+def _menu_node(node: dict[str, Any]) -> dict[str, Any]:
+    out = {key: node.get(key) for key in _MENU_FIELDS}
+    out['children'] = [_menu_node(child) for child in node.get('children') or []]
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -121,7 +132,7 @@ async def _preview_create(
 @ai_tool(
     name='menu_create',
     description=(
-        '新建一个菜单项。会先请用户确认再执行。'
+        '新建一个菜单项。'
         'type：directory 目录（侧边栏里的分组）/ menu 菜单（指向前端已有页面的路由地址）/ '
         'button 按钮（只提供权限标识 perms，如 sys:user:export）/ link 外链（link 填完整网址）。'
         '目录、菜单、外链要填 path（路由地址，以 / 开头）；按钮要填 perms。'
@@ -209,7 +220,7 @@ async def _preview_set_status(db: AsyncSession, menu_id: str, *, enabled: bool) 
     description=(
         '启用或停用一个菜单项。停用按钮：它的权限码对所有角色失效；停用目录 / 页面：连同全部下级一起关掉 —— '
         '侧边栏不再显示，下级按钮的权限码一并失效。上级停用着的菜单不能单独启停，工具会说明原因。'
-        f'enabled=true 启用，false 停用。会先请用户确认再执行。{_MENU_ID_HINT}。'
+        f'enabled=true 启用，false 停用。{_MENU_ID_HINT}。'
     ),
     domain='menu',
     perm='sys:menu:edit',

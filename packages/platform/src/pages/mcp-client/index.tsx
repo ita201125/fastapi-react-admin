@@ -30,7 +30,7 @@ import { PageHeader } from '../../shell/page-header'
  *
  * 卡片流而不是表格，理由同模型密钥管理页：凭据天然只有几份（一个外部系统一份）。
  */
-export function AiMcpClientPage() {
+export function McpClientPage() {
   const { t } = useTranslation()
   const listQuery = useQuery(mcpClientsQuery())
   const rotate = useRotateMcpClient()

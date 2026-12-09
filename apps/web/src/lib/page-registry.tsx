@@ -32,15 +32,15 @@ import { NotifyPolicyPage } from "@admin/platform/pages/notify-policy"
 import { SmsConfigPage } from "@admin/platform/pages/sms-config"
 import { SmsLogPage } from "@admin/platform/pages/sms-log"
 import { AiChatPage } from "@admin/platform/pages/ai-chat"
-import { AiConfirmPage } from "@admin/platform/pages/ai-confirm"
-import { AiMcpClientPage } from "@admin/platform/pages/ai-mcp-client"
 import { AiProviderPage } from "@admin/platform/pages/ai-provider"
-import { AiToolLogPage } from "@admin/platform/pages/ai-tool-log"
 import { OpenAppPage } from "@admin/platform/pages/open-app"
 import { OpenLogPage } from "@admin/platform/pages/open-log"
 import { WorkflowInboxPage } from "@admin/platform/pages/workflow-inbox"
 import { WorkflowDefinitionPage } from "@admin/platform/pages/workflow-definition"
 import { WorkflowMonitorPage } from "@admin/platform/pages/workflow-monitor"
+import { McpClientPage } from "@admin/platform/pages/mcp-client"
+import { McpConfirmPage } from "@admin/platform/pages/mcp-confirm"
+import { McpToolLogPage } from "@admin/platform/pages/mcp-tool-log"
 
 /**
  * routeId → 页面组件。
@@ -54,9 +54,9 @@ export const pageRegistry: PageRegistry = {
   "/_auth/403": ForbiddenPage,
   "/_auth/ai/chat": AiChatPage,
   "/_auth/ai/provider": AiProviderPage,
-  "/_auth/ai/mcp-client": AiMcpClientPage,
-  "/_auth/ai/confirm": AiConfirmPage,
-  "/_auth/ai/tool-log": AiToolLogPage,
+  "/_auth/mcp/client": McpClientPage,
+  "/_auth/mcp/confirm": McpConfirmPage,
+  "/_auth/mcp/tool-log": McpToolLogPage,
   "/_auth/dashboard": DashboardPage,
   "/_auth/open/app": OpenAppPage,
   "/_auth/open/log": OpenLogPage,
