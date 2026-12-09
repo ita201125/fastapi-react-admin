@@ -1,4 +1,7 @@
 from backend.common.enums import StrEnum
+from backend.plugin.mcp.enums import ToolInvocationStatus  # 兼容别名（#513 搬到了 plugin/mcp/enums.py），2.0 删
+
+__all__ = ['MessageRole', 'ProviderType', 'ToolInvocationStatus']
 
 
 class ProviderType(StrEnum):

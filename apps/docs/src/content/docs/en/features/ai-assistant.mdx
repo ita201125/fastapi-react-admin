@@ -61,7 +61,7 @@ For each provider you also set a timeout (1–600 s, default 120), whether to ve
 API keys are AES-encrypted with `AI_ENCRYPT_SECRET_KEY` (64 hex characters, kept in `.env`). If that key is empty, saving a provider key fails with an explicit error. Nothing is stored in plaintext. API responses only ever contain a mask such as `sk-abc***xyz`, never the plaintext or the ciphertext.
 
 ```toml
-# apps/api/backend/plugin/ai/plugin.toml (defaults)
+# Defaults. AI_CONFIRM_* / AI_TOOL_DOMAINS / AI_MCP_* live in plugin/mcp/plugin.toml, the rest in plugin/ai/plugin.toml
 AI_AGENT_ENGINE = "native"            # or "pydantic_ai"; both go through the same dispatcher
 AI_CONFIRM_MUTATING_TOOLS = true      # false = write tools run without confirmation
 AI_CONFIRM_TOKEN_EXPIRE_SECONDS = 300
@@ -159,7 +159,7 @@ Disabling, deleting or regenerating a credential takes effect on the next reques
 
 ## Settings
 
-Permission codes per screen: chat `ai:chat:use` · model credentials `ai:provider:list` / `add` / `edit` / `del` · tool logs `ai:log:list` · MCP credentials `ai:mcp:list` / `add` / `edit` / `del`. The AI plugin has nothing on the Config page; everything below is set in `.env` (declared in the `[settings]` of `plugin/ai/plugin.toml`), and the backend needs a restart after a change:
+Permission codes per screen: chat `ai:chat:use` · model credentials `ai:provider:list` / `add` / `edit` / `del` · tool logs `ai:log:list` · MCP credentials `ai:mcp:list` / `add` / `edit` / `del`. The AI plugin has nothing on the Config page; everything below is set in `.env` (declared in the `[settings]` of `plugin/ai/plugin.toml` and `plugin/mcp/plugin.toml`), and the backend needs a restart after a change:
 
 | Key | Default | Notes |
 |---|---|---|
@@ -241,6 +241,6 @@ For most of these guards, the plugin notes also record a mutation test: the chec
 - [`plugin/mcp/core/registry.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/registry.py): `@ai_tool`, schema generated from the signature, auto-discovery
 - [`plugin/ai/service/chat_service.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/ai/service/chat_service.py): SSE chat and the confirm flow
 - [`plugin/ai/engines/`](https://github.com/yile2020/fastapi-react-admin/tree/main/apps/api/backend/plugin/ai/engines) · [`plugin/mcp/tools/`](https://github.com/yile2020/fastapi-react-admin/tree/main/apps/api/backend/plugin/mcp/tools) · [`plugin/ai/mcp_gateway/`](https://github.com/yile2020/fastapi-react-admin/tree/main/apps/api/backend/plugin/mcp/gateway)
-- [`plugin/ai/plugin.toml`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/ai/plugin.toml): all settings with comments
+- [`plugin/ai/plugin.toml`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/ai/plugin.toml) · [`plugin/mcp/plugin.toml`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/plugin.toml): all settings with comments
 - [`packages/platform/src/pages/ai-chat/`](https://github.com/yile2020/fastapi-react-admin/tree/main/packages/platform/src/pages/ai-chat): chat page, drawer, confirmation card
 - [`plugin/ai/AGENTS.md`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/ai/AGENTS.md): design notes and measured pitfalls (in Chinese)

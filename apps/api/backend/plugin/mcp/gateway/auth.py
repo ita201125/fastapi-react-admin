@@ -118,10 +118,11 @@ async def authenticate(headers: Any) -> McpPrincipal:
     if not settings.AI_MCP_ENABLED:
         raise McpAuthError(404, 'MCP 网关未开启')
     # 🔴 网关是 `hooks.py` 直接挂在主应用上的 Route，不经过插件路由那道 `PluginStatusChecker`：
-    # 不在这里判，插件管理里停用了 AI 插件（网页对话已经关了），外部系统经 MCP 照样能调工具
-    plugin_info = await redis_client.get(f'{settings.PLUGIN_REDIS_PREFIX}:ai')
+    # 不在这里判，插件管理里停用了 MCP 插件，外部系统照样能调工具（要等重启才没有这条 Route）。
+    # 看的是 **mcp** 插件（#513 之前看 ai）：停用网页对话不该把外部系统的接入一起关掉
+    plugin_info = await redis_client.get(f'{settings.PLUGIN_REDIS_PREFIX}:mcp')
     if get_plugin_enable(plugin_info, StatusType.enable.value) != str(StatusType.enable.value):
-        raise McpAuthError(404, 'AI 插件已停用')
+        raise McpAuthError(404, 'MCP 插件已停用')
 
     scheme, _, token = (headers.get('authorization') or '').partition(' ')
     if scheme.lower() != 'bearer' or not token.strip():

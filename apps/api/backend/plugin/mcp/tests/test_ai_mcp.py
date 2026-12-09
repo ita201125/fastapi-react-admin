@@ -170,12 +170,20 @@ class TestAuthentication:
         assert _rpc(client, 'tools/list', user='test').status_code == 200
         assert _rpc(client, 'tools/list', user='zhangwei').status_code == 403
 
-    def test_disabled_ai_plugin_closes_the_gateway(self, client: TestClient, gateway: Any) -> None:
+    @pytest.mark.parametrize(('plugin', 'closed'), [('mcp', True), ('ai', False)])
+    def test_only_disabling_the_mcp_plugin_closes_the_gateway(
+        self,
+        client: TestClient,
+        gateway: Any,
+        plugin: str,
+        closed: bool,  # ruff: ignore[boolean-type-hint-positional-argument]
+    ) -> None:
         """🔴 网关是 `hooks.py` 直接挂在主应用上的 Route，不经过插件路由那道 `PluginStatusChecker` ——
-        原来在插件管理里停用 AI 插件，网页对话关掉了，外部系统经 MCP 照样能调工具"""
+        原来在插件管理里停用插件，外部系统经 MCP 照样能调工具。#513 之后看的是 MCP 插件：
+        停用网页对话（AI 插件）不该把外部系统的接入一起关掉（评审发现原来还在看 ai）"""
         gateway(act_as=['test'])
         assert _rpc(client, 'tools/list', user='test').status_code == 200, '启用时要通（先断言「有」）'
-        key = f'{settings.PLUGIN_REDIS_PREFIX}:ai'
+        key = f'{settings.PLUGIN_REDIS_PREFIX}:{plugin}'
 
         async def flip(value: str | None, before: str | None = None) -> str | None:
             redis = RedisCli()
@@ -194,8 +202,11 @@ class TestAuthentication:
         original = asyncio.run(flip('0'))
         try:
             response = _rpc(client, 'tools/list', user='test')
-            assert response.status_code == 404, response.text
-            assert 'jsonrpc' not in response.text
+            if closed:
+                assert response.status_code == 404, response.text
+                assert 'jsonrpc' not in response.text
+            else:
+                assert response.status_code == 200, response.text
         finally:
             asyncio.run(flip(None, original))
 
