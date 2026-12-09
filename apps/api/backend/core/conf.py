@@ -530,6 +530,9 @@ class Settings(BaseSettings):
         'secret_key',
         # 短信配置新建 / 编辑时的厂商凭据 secret（`plugin/sms/schema/config.py`），按键名精确匹配
         'access_key_secret',
+        # 委托 JWT 签发方的共享密钥（`McpDelegationIssuer.secret`，#516）。现在只在 .env 里、不经过接口；
+        # 以后谁给它做个配置页，请求体里的这个键也不会原样落进操作日志
+        'secret',
         # 二次验证（#181）：动态码 / 恢复码 / 绑定时下发的 TOTP 密钥 / 登录第二步的令牌。字段名刻意都起成专用的，
         # 不用 `code` / `secret` 这种通用名（`code` 是部门 / 字典编码的键，不能整个脱）
         'otp',
