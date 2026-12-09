@@ -87,7 +87,11 @@ TAG=<旧> bash prod.sh up
 
 ## 升级到 1.3.0 及以后
 
-**审批的 AI 功能改从 `.env` 读模型。** AI 预审、发起时填单、一句话生成流程原来用「AI 助手 → 模型密钥管理」里的默认模型，1.3.0 起改读三项配置（OpenAI 兼容接口，地址带 `/v1`）：
+1.3.0 起本系统**不再内置对话助手**，改为通过 MCP 把能力交给外部的 agent 中枢（见 [MCP 接入](/features/ai-assistant/)）。下面按「会不会影响你」排了序，镜像部署和 fork 都适用。
+
+**1. 网页对话和模型密钥管理下线，会话记录不迁移。** 「AI 助手 → 对话助手」整页对话、顶栏的侧滑抽屉和「模型密钥管理」页删掉了，接口 `/api/v1/ai/chat`、`/api/v1/ai/conversations`、`/api/v1/ai/providers` 一并删除。这一版的迁移会删掉 `ai_conversation`、`ai_message`、`ai_provider` 三张表和对应的菜单、权限码：**库里的对话记录和模型密钥升级后就没了**，要留的话升级前自己导出。降级不会把它们找回来，要恢复只能用升级前的备份。
+
+**2. 审批的 AI 功能改从 `.env` 读模型。** AI 预审、发起时填单、一句话生成流程原来用「模型密钥管理」里的默认模型，1.3.0 起改读三项配置（OpenAI 兼容接口，地址带 `/v1`；也可以直接指向 agent 中枢的模型网关）：
 
 ```bash
 LLM_BASE_URL='https://api.deepseek.com/v1'
@@ -95,7 +99,49 @@ LLM_API_KEY='<API Key>'
 LLM_MODEL='deepseek-chat'
 ```
 
-写进 `.env.server`（fork 的开发环境写进 `apps/api/backend/.env`），api 和 worker 挂的是同一份文件。没配时这几个功能会提示「管理员还没有配置模型」，其余功能不受影响。原来在「模型密钥管理」里配的值不会自动迁过来，照着抄一份即可。
+写进 `.env.server`（fork 的开发环境写进 `apps/api/backend/.env`），api 和 worker 挂的是同一份文件。没配时这几个功能会提示「管理员还没有配置模型」，其余功能不受影响。原来在「模型密钥管理」里配的值不会自动迁过来，**升级前先抄一份**（第 1 条里那张表会被删掉）。
+
+**3. 配置键改名，旧键并存到 2.0。** MCP 相关的键从 `AI_*` 改成 `MCP_*`。没设新键时旧键照样生效，启动日志里会有一条告警指出用到了哪些旧键；建议趁这次升级改掉。
+
+| 旧键（2.0 删） | 新键 |
+|---|---|
+| `AI_MCP_ENABLED` | `MCP_ENABLED` |
+| `AI_MCP_RATE_PER_MINUTE` | `MCP_RATE_PER_MINUTE` |
+| `AI_TOOL_DOMAINS` | `MCP_TOOL_DOMAINS`（去掉了 `weather` 域） |
+| `AI_WEB_BASE_URL` | `MCP_WEB_BASE_URL` |
+| `AI_CONFIRM_TOKEN_EXPIRE_SECONDS` | `MCP_CONFIRM_TOKEN_EXPIRE_SECONDS` |
+| `AI_CONFIRM_REDIS_PREFIX` | `MCP_CONFIRM_REDIS_PREFIX` |
+
+下面这些键**直接删了**，没有新键：留在 `.env` 里不会报错，但也不再起任何作用，可以删掉。
+
+| 删掉的键 | 原来管什么 |
+|---|---|
+| `AI_AGENT_ENGINE` · `AI_MAX_TOOL_ROUNDS` · `AI_CHAT_RATE_PER_MINUTE` | 网页对话的引擎、工具轮数、限流 |
+| `AI_ENCRYPT_SECRET_KEY` | 模型密钥的落库加密 |
+| `AI_CONFIRM_MUTATING_TOOLS` | 网页对话里写操作要不要确认。MCP 发起的写操作一直都要本人确认，不受它影响 |
+| `AI_EXTERNAL_HTTP_TIMEOUT` · `AI_EXTERNAL_HTTP_USE_PROXY` | 天气工具的外部请求（天气工具已删） |
+
+**4. 新增委托 JWT，用户名要两边对齐。** 网关除了 M2M 凭据，还认 agent 中枢代表当前登录的人现场签的短时 JWT（`MCP_DELEGATION_ISSUERS` / `MCP_DELEGATION_AUDIENCE` / `MCP_DELEGATION_MAX_TTL_SECONDS`，默认不认任何签发方，不配就和以前一样）。JWT 里的 `sub` 按**本系统的用户名**对应，**两边的用户名靠人工对齐**：中枢里改了名，或者两边恰好有同名的不同人，就会代表错人，这边察觉不到。启用前把两边账号对一遍，见 [MCP 接入](/features/ai-assistant/#两种凭据)。
+
+**5. MCP 菜单、地址和权限码换了，桌面端要升级。** 「MCP 凭据」「调用日志」挪到顶层的「MCP 接入」菜单下（雪花主键的库由迁移挪；自增主键的库这两项留在原处，照样能用），路由从 `/ai/mcp-client`、`/ai/tool-log` 换成 `/mcp/client`、`/mcp/tool-log`，旧地址重定向。权限码 `ai:mcp:*` → `mcp:client:*`、`ai:log:list` → `mcp:log:list`，迁移按菜单名改，角色授权跟着走；菜单上新旧码并存到 2.0，后端只认新码。网关地址 `/api/v1/ai/mcp` → `/api/v1/mcp`，管理接口 `/api/v1/ai/...` → `/api/v1/mcp/...`，旧路径并存到 2.0。
+
+桌面端把前端打进了安装包，**1.2 及以前的桌面端连 1.3.0 的后端**会这样：
+
+- 顶栏的 AI 抽屉还在，点开对话会请求已经删掉的接口，发不出去
+- 它没有 `/mcp/*` 这几个路由，侧边栏里**少了「MCP 凭据」「调用日志」两项**
+- 其余页面照常
+
+所以服务端升到 1.3.0 后，桌面端也装新版（Windows / Linux 的自动更新会在下次退出时装上）。网页端和后端同一次发版，不受影响。
+
+**6. 写操作确认不再要权限码。** 打开 MCP 发来的确认链接，原来要有 `ai:chat:use`，现在只要登录，而且只有被代表的那个人本人能打开；执行时照样按他的权限重新判。原来为了让人能确认而授的 `ai:chat:use` 可以收回（这一版的迁移会把它和 AI 对话的菜单一起删掉）。
+
+**7. 对接 MCP 的外部系统看一下这三处工具变化。**
+
+- `user_list` 的 `dept_id` 改收**字符串**（雪花 ID 超出 JS 安全整数，当数字传会变成别的部门）。老调用方照旧传数字也收，但经 JS 写的中枢传数字时值已经变了
+- `dept_list` 每个节点只返回 `id`、`code`、`name`、`parent_id`、`leader_id`、`leader_name`、`status`、`sort`、`children`；`menu_list` 只返回 `id`、`title`、`name`、`type`、`path`、`perms`、`status`、`parent_id`、`children`。原来带着的其他列（图标、组件、`deleted` 等内部列）不再返回
+- `weather_query` 工具删了
+
+**8. 这一版带数据库迁移**：`ax000000mcpmenu`（权限码改名、菜单挪位、调用审计的会话列可空）、`ay000000mcppaths`（MCP 两页的菜单路径），以及删除 AI 对话三张表和菜单的那一条。`bash prod.sh up` 会自动跑。
 
 ## 升级到 1.1.1 及以后
 
@@ -188,7 +234,7 @@ cd ../../.. && pnpm db:upgrade
 
 - [ ] 读过目标版本（以及跳过的每个版本）发版说明里的「升级」一节
 - [ ] 备份了数据库
-- [ ] 确认这一版有没有迁移、要不要改配置；从 1.1.0 升级的，先看上面[那一段](#升级到-111-及以后)
+- [ ] 确认这一版有没有迁移、要不要改配置；从 1.1.0 升级的，先看上面[那一段](#升级到-111-及以后)；升到 1.3.0 的，先导出要留的 AI 对话记录、抄下模型密钥（见[那一段](#升级到-130-及以后)）
 - [ ] 测试环境先升一遍，跑过冒烟测试（登录、几个核心页面、一条审批）
 - [ ] 准备好回滚用的镜像标签（`sha-<旧提交>`）
 - [ ] 生产升级后检查 `/api/health/status` 返回 200
