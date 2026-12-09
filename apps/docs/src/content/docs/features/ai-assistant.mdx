@@ -93,7 +93,7 @@ M2M 凭据按凭据计，默认每分钟 120 次；委托 JWT 按签发方计，
 
 中枢和它背后的模型都被当成**不受信任的调用方**：它们只能「请求」调用某个工具。能不能真的执行，只由 [`core/dispatcher.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/plugin/mcp/core/dispatcher.py) 一处决定：
 
-1. **工具清单因人而异。** `tools/list` 只列被代表的人有权限码的工具，判据和 HTTP 接口的 RBAC 检查是同一套（[`rbac.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/common/security/rbac.py) 里紧挨着 `rbac_verify` 的 `user_has_perm`），写工具还额外要求 `is_staff`。提供工具的插件被停用了，或者工具所在的域不在 `MCP_TOOL_DOMAINS` 里，也不出现。
+1. **工具清单因人而异。** `tools/list` 只列被代表的人有权限码的工具，判据和 HTTP 接口的 RBAC 检查是同一套（[`rbac.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/common/security/rbac.py) 里紧挨着 `rbac_verify` 的 `user_has_perm`），写工具还额外要求 `is_staff`（审批工具除外，按审批中心自己的规则判）。提供工具的插件被停用了，或者工具所在的域不在 `MCP_TOOL_DOMAINS` 里，也不出现。
 2. **执行时再查一遍。** 编出来的工具名、调用途中被收回的权限、凭据不允许的写操作，一律 `denied`，并记入审计。
 3. **数据范围在每次调用时锚定。** 每个工具都在 `scoped_to_user(ctx.user)` 里执行，经 `DataScopedCRUD` 的查询只返回这个人能看到的行。网关不走 JWT 中间件，一旦漏设就是不加任何行过滤，所以这里不依赖它。见[数据权限](/features/data-permissions/)。
 

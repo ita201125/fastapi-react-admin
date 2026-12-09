@@ -52,7 +52,7 @@ export const architecture = {
           label: '插件 · 按需装卸',
           items: [
             { code: 'workflow', title: '审批流' },
-            { code: 'ai', title: 'AI 助手' },
+            { code: 'mcp', title: 'MCP 接入' },
             { code: 'open', title: '能力开放' },
             { code: 'notification', title: '消息通知' },
             { code: 'notice', title: '通知公告' },
@@ -116,7 +116,7 @@ export const architecture = {
           label: 'Plugins · install as needed',
           items: [
             { code: 'workflow', title: 'Approvals' },
-            { code: 'ai', title: 'AI assistant' },
+            { code: 'mcp', title: 'MCP access' },
             { code: 'open', title: 'Open API' },
             { code: 'notification', title: 'Notifications' },
             { code: 'notice', title: 'Notices' },

@@ -10,7 +10,7 @@ import ProductShot from '../../../../components/ProductShot.astro'
 import DiagramFlow from '../../../../components/DiagramFlow.astro'
 import { flows } from '../../../../data/flows'
 
-Approvals, the AI assistant, the open API, SMS and notifications are all plugins: each is a directory under `apps/api/backend/plugin/` with a `plugin.toml` saying what it is, which path it mounts on, what settings it needs and what it depends on. Plugins you don't need can be disabled or removed, and your own features can take the same shape. The mechanism comes from upstream [fastapi-best-architecture](https://github.com/fastapi-practices/fastapi_best_architecture) (FBA).
+Approvals, MCP access, the open API, SMS and notifications are all plugins: each is a directory under `apps/api/backend/plugin/` with a `plugin.toml` saying what it is, which path it mounts on, what settings it needs and what it depends on. Plugins you don't need can be disabled or removed, and your own features can take the same shape. The mechanism comes from upstream [fastapi-best-architecture](https://github.com/fastapi-practices/fastapi_best_architecture) (FBA).
 
 **Since 1.0 the plugin interface is covered by the compatibility promise**: `plugin.toml` fields, the `fba add` install flow and the extension points below get no breaking changes, so third-party plugins keep installing and running (see [Upgrading](/en/reference/upgrade/)).
 
@@ -63,10 +63,11 @@ A plugin goes through these steps from being dropped in to being usable:
 
 | Plugin | What it is | Kind | Dependencies |
 |---|---|---|---|
-| `ai` | [AI assistant](/en/features/ai-assistant/) | Own routes | |
+| `ai` | The 1.2 web-chat plugin; from 1.3.0 only compatibility aliases for old import paths remain, removed in 2.0 | Own routes | `mcp` |
 | `config` | [Config](/en/features/config-dict/) | Extends admin | |
 | `dict` | [Data dictionary](/en/features/config-dict/) | Extends admin | **Required**, cannot be uninstalled |
 | `email` | Sending email | Own routes | `plugin.toml` declares only PostgreSQL and MySQL; it has no tables |
+| `mcp` | [MCP access](/en/features/ai-assistant/) (gateway, credentials, tool logs, write confirmation) | Own routes | |
 | `notice` | [Notices](/en/features/notifications/) | Extends admin | `notification` |
 | `notification` | [In-app messages and channel routing](/en/features/notifications/) | Extends admin | |
 | `oauth2` | GitHub / Google [third-party sign-in](/en/features/login-security/) | Own routes | |
@@ -121,7 +122,7 @@ It unzips or clones, appends `.env.example`, installs dependencies, creates the 
 **Enable / disable** is the switch on the Plugins page, stored in Redis.
 
 - Disabling **takes effect immediately**: every plugin's routes are mounted at start-up and each request checks the plugin's status first, so a disabled plugin's endpoints return "Plugin X is not enabled, please contact the administrator" (HTTP 500).
-- A disabled plugin's AI tools disappear from the tool list; disabling `ai` also closes the MCP gateway.
+- A disabled plugin's MCP tools disappear from the tool list; disabling `mcp` closes the MCP gateway (404).
 - Dependencies are checked first: a required plugin, or one an enabled plugin depends on, can't be disabled; when enabling, its dependencies must already be enabled.
 - Plugin start-up hooks (`setup` / `lifespan`) only run for plugins enabled at start-up, so that part needs a restart; a newly installed plugin's routes also appear only after a restart.
 - Disabling **does not hide menus**: those sidebar entries remain and their endpoints fail.
@@ -132,13 +133,13 @@ At start-up these file names are looked for in every plugin directory and loaded
 
 | File | Registers | Built-in users |
 |---|---|---|
-| `hooks.py` | The `setup(app)`, `lifespan` and `otel(app)` hooks | `ai` |
+| `hooks.py` | The `setup(app)`, `lifespan` and `otel(app)` hooks | `mcp` |
 | `notification_kinds.py` | Notification kinds (allowed channels, default policies), see [Messages and notifications](/en/features/notifications/) | `notice`, `open`, `workflow` |
 | `data_change.py` | Data change history registrations, see [Logs and audit](/en/features/audit-logs/#adding-your-own-tables) | `config`, `oauth2` |
 | `dataio.py` | Import / export resources, see [Import and export](/en/features/import-export/#list-page-integration) | `dict`, `notice` |
 | `webhook_events.py` | Open-platform webhook events | `workflow` |
 | `sms_templates.py` · `sms_providers.py` | SMS business templates · SMS providers | `workflow` (templates) |
-| `ai_tools.py` | Tools the AI assistant can call, see [AI assistant](/en/features/ai-assistant/#built-in-tools) | `workflow` |
+| `ai_tools.py` | Tools exposed to agent hubs over MCP, see [MCP access](/en/features/ai-assistant/#adding-a-tool) | `workflow` |
 
 These scans **do not check whether the plugin is enabled**: a disabled plugin's notification kinds and import / export resources stay registered, its endpoints just fail.
 
@@ -211,7 +212,7 @@ Fix: install the missing plugin, or fix `depends_on` in `plugin.toml`, then rest
 ## Tests
 
 - [`tests/test_plugin_order_is_deterministic.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/tests/test_plugin_order_is_deterministic.py): plugins sorted by dependency come out in the same order every time. [`tests/test_sql_scripts.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/tests/test_sql_scripts.py): every plugin's SQL scripts are present.
-- Effects of disabling: disabling `ai` closes the MCP gateway (`test_ai_mcp.py`); disabling `workflow` removes its AI tools (`test_ai_workflow_tools.py`).
+- Effects of disabling: disabling `mcp` closes the MCP gateway while disabling `ai` doesn't (`test_ai_mcp.py`); disabling `workflow` removes its AI tools (`test_ai_workflow_tools.py`).
 - **Not tested**: `plugin.toml` validation, the installer, the Plugins endpoints; the Plugins page has no E2E.
 
 ## Try the demo

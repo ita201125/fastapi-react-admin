@@ -10,7 +10,7 @@ import ProductShot from '../../../components/ProductShot.astro'
 import DiagramFlow from '../../../components/DiagramFlow.astro'
 import { flows } from '../../../data/flows'
 
-审批流、AI 助手、能力开放、短信、通知这些功能都是插件：每个插件是 `apps/api/backend/plugin/` 下的一个目录，用一份 `plugin.toml` 说明自己是什么、挂在哪个路径、要什么配置、依赖谁。不需要的可以停用或卸载，自己的业务也可以照这个形状写成插件。机制来自上游 [fastapi-best-architecture](https://github.com/fastapi-practices/fastapi_best_architecture)（FBA）。
+审批流、MCP 接入、能力开放、短信、通知这些功能都是插件：每个插件是 `apps/api/backend/plugin/` 下的一个目录，用一份 `plugin.toml` 说明自己是什么、挂在哪个路径、要什么配置、依赖谁。不需要的可以停用或卸载，自己的业务也可以照这个形状写成插件。机制来自上游 [fastapi-best-architecture](https://github.com/fastapi-practices/fastapi_best_architecture)（FBA）。
 
 **1.0 起插件接口在兼容承诺里**：`plugin.toml` 的字段、`fba add` 的安装流程、下面列的扩展点不做破坏性改动，第三方插件照旧能装能跑（见[版本升级](/reference/upgrade/)）。
 
@@ -63,10 +63,11 @@ fba add --path ./my_plugin.zip    # 或 --repo-url <git 地址>
 
 | 插件 | 是什么 | 类型 | 依赖 |
 |---|---|---|---|
-| `ai` | [AI 助手](/features/ai-assistant/) | 独立路由 | |
+| `ai` | 1.2 的网页对话插件，1.3.0 起只剩给旧导入路径用的兼容别名，2.0 删 | 独立路由 | `mcp` |
 | `config` | [参数配置](/features/config-dict/) | 扩展 admin | |
 | `dict` | [数据字典](/features/config-dict/) | 扩展 admin | **必装**，不能卸载 |
 | `email` | 邮件发送 | 独立路由 | `plugin.toml` 只声明了 PostgreSQL 和 MySQL；它没有数据表 |
+| `mcp` | [MCP 接入](/features/ai-assistant/)（网关、凭据、调用日志、写操作确认） | 独立路由 | |
 | `notice` | [通知公告](/features/notifications/) | 扩展 admin | `notification` |
 | `notification` | [站内消息与通知渠道路由](/features/notifications/) | 扩展 admin | |
 | `oauth2` | GitHub / Google [第三方登录](/features/login-security/) | 独立路由 | |
@@ -121,7 +122,7 @@ fba add --path ./my_plugin.zip --no-sql # 不建表、不跑初始化 SQL
 **启用 / 停用**：插件管理页上的开关，状态存在 Redis。
 
 - 停用**立即生效**：所有插件的路由在启动时都挂上了，每个请求先检查插件状态，停用的插件接口直接返回错误「插件 X 未启用，请联系系统管理员」（HTTP 500）。
-- 停用的插件提供的 AI 工具会从工具清单里消失；停用 `ai` 时 MCP 网关也拒绝访问。
+- 停用的插件提供的 MCP 工具会从工具清单里消失；停用 `mcp` 时 MCP 网关关闭（返回 404）。
 - 停用前会检查依赖：被已启用的插件依赖的、必装的插件不能停；启用时，它依赖的插件要先是启用的。
 - 插件的启动钩子（`setup` / `lifespan`）只在启动时对已启用的插件执行，这部分要重启才生效；新安装的插件的路由也要重启后才有。
 - 停用**不会隐藏菜单**：侧边栏里那几项还在，点进去接口报错。
@@ -132,13 +133,13 @@ fba add --path ./my_plugin.zip --no-sql # 不建表、不跑初始化 SQL
 
 | 文件 | 注册什么 | 内置的用例 |
 |---|---|---|
-| `hooks.py` | `setup(app)`、`lifespan`、`otel(app)` 三个钩子 | `ai` |
+| `hooks.py` | `setup(app)`、`lifespan`、`otel(app)` 三个钩子 | `mcp` |
 | `notification_kinds.py` | 通知类型（能走哪些渠道、默认策略），见[消息与通知](/features/notifications/) | `notice`、`open`、`workflow` |
 | `data_change.py` | 数据变更记录的登记，见[日志与审计](/features/audit-logs/#接入自己的表) | `config`、`oauth2` |
 | `dataio.py` | 导入导出资源，见[导入导出](/features/import-export/#列表页接入) | `dict`、`notice` |
 | `webhook_events.py` | 能力开放的 Webhook 事件 | `workflow` |
 | `sms_templates.py` · `sms_providers.py` | 短信业务模板 · 短信厂商 | `workflow`（模板） |
-| `ai_tools.py` | AI 助手能调用的工具，见 [AI 助手](/features/ai-assistant/#内置工具) | `workflow` |
+| `ai_tools.py` | 经 MCP 开放给 agent 中枢的工具，见 [MCP 接入](/features/ai-assistant/#加一个工具) | `workflow` |
 
 这些扫描**不看插件是否启用**：停用的插件声明的通知类型、导入导出资源照样登记着，只是接口调不通。
 
@@ -211,7 +212,7 @@ fba add --path ./my_plugin.zip --no-sql # 不建表、不跑初始化 SQL
 ## 测试
 
 - [`tests/test_plugin_order_is_deterministic.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/tests/test_plugin_order_is_deterministic.py)：插件按依赖排出的顺序每次都一样。[`tests/test_sql_scripts.py`](https://github.com/yile2020/fastapi-react-admin/blob/main/apps/api/backend/tests/test_sql_scripts.py)：各插件的 SQL 脚本齐全。
-- 停用插件的效果：`ai` 插件停用后 MCP 网关关闭（`test_ai_mcp.py`）、`workflow` 插件停用后它的 AI 工具一起消失（`test_ai_workflow_tools.py`）。
+- 停用插件的效果：`mcp` 插件停用后 MCP 网关关闭、停用 `ai` 不影响网关（`test_ai_mcp.py`）、`workflow` 插件停用后它的 AI 工具一起消失（`test_ai_workflow_tools.py`）。
 - **没有测试的**：`plugin.toml` 校验、安装器、插件管理接口，插件管理页也没有 E2E。
 
 ## 在线体验
