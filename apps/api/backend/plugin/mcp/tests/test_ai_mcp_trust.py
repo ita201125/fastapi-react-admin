@@ -40,7 +40,7 @@ async def _noop_audit(*_args: Any, **_kwargs: Any) -> None:  # ruff: ignore[unus
 
 def _user(*, superuser: bool, fail_closed_scope: bool = False) -> Any:
     """`fail_closed_scope=True`：角色开了数据范围过滤却一条范围都没配 —— 谁都看不见"""
-    perms = ['sys:dept:add', 'ai:mcp:add', 'ai:mcp:edit']
+    perms = ['sys:dept:add', 'mcp:client:add', 'mcp:client:edit']
     menus = [SimpleNamespace(id=i, perms=p, status=1) for i, p in enumerate(perms)]
     role = SimpleNamespace(status=1, menus=menus, is_filter_scopes=fail_closed_scope, scopes=[])
     return SimpleNamespace(id=1, dept_id=None, is_superuser=superuser, is_staff=True, roles=[role])

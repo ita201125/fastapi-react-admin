@@ -42,7 +42,7 @@ async def get_my_tools(request: Request) -> ResponseSchemaModel[list[GetToolDeta
 @router.get(
     '/logs',
     summary='分页获取 AI 工具调用日志',
-    dependencies=[Depends(RequestPermission('ai:log:list')), DependsRBAC, DependsPagination],
+    dependencies=[Depends(RequestPermission('mcp:log:list')), DependsRBAC, DependsPagination],
 )
 async def get_tool_logs(
     db: CurrentSession,

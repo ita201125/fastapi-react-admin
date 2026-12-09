@@ -12,7 +12,7 @@ class CRUDAiToolInvocation(DataScopedCRUD[AiToolInvocation]):
 
     # 审计表没有 dept_id / created_by 这类可过滤维度，挂上数据范围只会有
     # fail-closed 一种效果（同公告那条：开了过滤又没配范围 = 一条都看不见）。
-    # 访问控制由接口上的 `ai:log:list` 权限码负责。
+    # 访问控制由接口上的 `mcp:log:list` 权限码负责。
     data_scope_enabled = False
 
     async def create(self, db: AsyncSession, **kwargs: object) -> AiToolInvocation:

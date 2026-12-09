@@ -28,7 +28,7 @@ class GetToolInvocationDetail(SchemaBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: int = Field(description='记录 ID')
-    conversation_id: SnowflakeIdIn = Field(description='会话 ID')
+    conversation_id: SnowflakeIdIn | None = Field(None, description='网页对话的会话 ID（MCP 等没有会话的入口为空）')
     user_id: SnowflakeIdIn = Field(description='发起人 ID')
     tool_name: str = Field(description='工具名')
     status: int = Field(description='状态（0：成功、1：失败、2：无权限、3：待确认、4：已取消）')

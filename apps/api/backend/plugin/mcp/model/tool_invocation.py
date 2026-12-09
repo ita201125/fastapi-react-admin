@@ -15,7 +15,9 @@ class AiToolInvocation(DataClassBase):
     __tablename__ = 'ai_tool_invocation'
 
     id: Mapped[id_key] = mapped_column(init=False)
-    conversation_id: Mapped[int] = mapped_column(BigInteger, index=True, comment='会话 ID')
+    conversation_id: Mapped[int | None] = mapped_column(
+        BigInteger, index=True, comment='网页对话的会话 ID（MCP 等没有会话的入口为空）'
+    )
     user_id: Mapped[int] = mapped_column(BigInteger, index=True, comment='发起人用户 ID')
     tool_name: Mapped[str] = mapped_column(UniversalStr(64), index=True, comment='工具名')
     status: Mapped[int] = mapped_column(comment='状态（0：成功、1：失败、2：无权限、3：待确认、4：已取消）')
